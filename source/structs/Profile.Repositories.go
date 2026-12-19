@@ -217,24 +217,18 @@ func (profile *Profile) RefreshServiceRepositories() {
 
 							repo.SetService(true)
 
-							effective := settings_owner.Effective(repository_name)
+							owner_remotes := settings_owner.SnapshotRemotes()
+							remote_names := make([]string, 0, len(owner_remotes))
+							for name := range owner_remotes {
+								remote_names = append(remote_names, name)
+							}
+							sort.Strings(remote_names)
 
-							if effective != nil {
-
-								remote_names := make([]string, 0)
-								effective_remotes := effective.SnapshotRemotes()
-								for name := range effective_remotes {
-									remote_names = append(remote_names, name)
+							for _, name := range remote_names {
+								remote := owner_remotes[name]
+								if remote != nil {
+									repo.AddRemote(owner_name, repository_name, remote)
 								}
-								sort.Strings(remote_names)
-
-								for _, name := range remote_names {
-									remote := effective_remotes[name]
-									if remote != nil {
-										repo.AddRemote(owner_name, repository_name, remote)
-									}
-								}
-
 							}
 
 						}
@@ -261,14 +255,17 @@ func (profile *Profile) UpdateRepositorySettingsStatus(settings_owner *SettingsO
 		return
 	}
 
-	if settings_owner == nil || !repository.IsCloned() {
-		repository.SetSettingsStatus(false, false, []string{}, []string{}, []string{}, []string{})
-		return
+	owner_remotes := map[string]*types.Remote{}
+	if settings_owner != nil {
+		owner_remotes = settings_owner.SnapshotRemotes()
 	}
 
-	effective := settings_owner.Effective(repository_name)
+	// Fix Remotes is only meaningful when the owner defines at least one
+	// remote template.
+	repository.SetCanFixRemotes(settings_owner != nil && len(owner_remotes) > 0)
 
-	if effective == nil {
+	if settings_owner == nil || !repository.IsCloned() {
+		repository.SetSettingsStatus(false, false, []string{}, []string{}, []string{}, []string{})
 		return
 	}
 
@@ -276,17 +273,15 @@ func (profile *Profile) UpdateRepositorySettingsStatus(settings_owner *SettingsO
 	mismatched := make([]string, 0)
 	extra := make([]string, 0)
 
-	effective_remotes := effective.SnapshotRemotes()
-	effective_names := make([]string, 0, len(effective_remotes))
-
-	for name := range effective_remotes {
-		effective_names = append(effective_names, name)
+	owner_remote_names := make([]string, 0, len(owner_remotes))
+	for name := range owner_remotes {
+		owner_remote_names = append(owner_remote_names, name)
 	}
-	sort.Strings(effective_names)
+	sort.Strings(owner_remote_names)
 
-	for _, name := range effective_names {
+	for _, name := range owner_remote_names {
 
-		remote := effective_remotes[name]
+		remote := owner_remotes[name]
 		if remote == nil {
 			continue
 		}
@@ -307,26 +302,7 @@ func (profile *Profile) UpdateRepositorySettingsStatus(settings_owner *SettingsO
 
 	}
 
-	// Explicit pin removals: owner-level remotes that are absent from the
-	// effective map but still exist on the repository.
-	owner_remotes := settings_owner.SnapshotRemotes()
-	owner_remote_names := make([]string, 0, len(owner_remotes))
-
-	for name := range owner_remotes {
-		owner_remote_names = append(owner_remote_names, name)
-	}
-	sort.Strings(owner_remote_names)
-
-	for _, name := range owner_remote_names {
-		if _, ok := effective_remotes[name]; ok {
-			continue
-		}
-		if repository.GetRemote(name) != nil {
-			extra = append(extra, name)
-		}
-	}
-
-	needs_remote_fix := len(missing) > 0 || len(mismatched) > 0 || len(extra) > 0
+	needs_remote_fix := len(missing) > 0 || len(mismatched) > 0
 
 	identity_mismatch := make([]string, 0)
 	identity := settings_owner.EffectiveIdentity(repository_name)

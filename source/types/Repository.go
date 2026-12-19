@@ -37,6 +37,7 @@ type Repository struct {
 	MismatchedRemotes []string `json:"mismatched_remotes"`
 	ExtraRemotes      []string `json:"extra_remotes"`
 	IdentityMismatch  []string `json:"identity_mismatch"`
+	CanFixRemotes     bool     `json:"can_fix_remotes"`
 	IsService         bool     `json:"is_service,omitempty"`
 }
 
@@ -131,6 +132,12 @@ func (repo *Repository) IsServiceRepository() bool {
 	repo.mutex.RLock()
 	defer repo.mutex.RUnlock()
 	return repo.IsService
+}
+
+func (repo *Repository) SetCanFixRemotes(value bool) {
+	repo.mutex.Lock()
+	repo.CanFixRemotes = value
+	repo.mutex.Unlock()
 }
 
 func (repo *Repository) SetSettingsStatus(needs_remote bool, needs_identity bool, missing []string, mismatched []string, extra []string, identity_mismatch []string) {

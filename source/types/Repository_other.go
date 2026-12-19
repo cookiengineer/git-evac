@@ -2,7 +2,7 @@
 
 package types
 
-import gitutil "git-evac/gitutil"
+import gitutil "git-evac/utils/git"
 import "errors"
 import "os"
 import "path/filepath"
