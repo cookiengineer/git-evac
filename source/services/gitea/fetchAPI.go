@@ -12,7 +12,9 @@ func fetchAPI(url string, token string) ([]schemas.Repository, int, error) {
 
 	if err1 == nil {
 
-		request.Header.Set("Authorization", fmt.Sprintf("token %s", token))
+		if token != "" {
+			request.Header.Set("Authorization", fmt.Sprintf("token %s", token))
+		}
 
 		client := &http.Client{
 			Timeout: 10 * time.Second,
@@ -49,4 +51,3 @@ func fetchAPI(url string, token string) ([]schemas.Repository, int, error) {
 	}
 
 }
-

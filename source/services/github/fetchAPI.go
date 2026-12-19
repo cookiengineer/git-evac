@@ -12,7 +12,9 @@ func fetchAPI(url string, token string) ([]schemas.Repository, int, error) {
 
 	if err1 == nil {
 
-		request.Header.Set("Authorization", fmt.Sprintf("token %s", token))
+		if token != "" {
+			request.Header.Set("Authorization", fmt.Sprintf("token %s", token))
+		}
 		request.Header.Set("Accept", "application/vnd.github+json")
 
 		client := &http.Client{

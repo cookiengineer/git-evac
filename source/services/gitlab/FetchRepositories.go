@@ -1,54 +1,69 @@
 package gitlab
 
-import "git-evac/types"
-import "fmt"
-import "net/http"
-import "strings"
+import (
+	"fmt"
+	"net/http"
+	"strings"
+
+	"git-evac/services/gitlab/schemas"
+	"git-evac/types"
+	utils_strings "git-evac/utils/strings"
+)
+
+func fetchAll(url_template string, token string) []schemas.Repository {
+	result := make([]schemas.Repository, 0)
+	for page := 1; page <= 100; page++ {
+		url := fmt.Sprintf(url_template, page)
+		items, status, err := fetchAPI(url, token)
+		if err != nil || status != http.StatusOK {
+			break
+		}
+		result = append(result, items...)
+		if len(items) < 100 {
+			break
+		}
+	}
+	return result
+}
+
+func fetchEndpoint(api_url string, owner string, kind string, token string) []schemas.Repository {
+	base := strings.TrimRight(strings.TrimSpace(api_url), "/")
+	if kind == "groups" {
+		return fetchAll(base+"/api/v4/groups/"+owner+"/projects?per_page=100&page=%d&order_by=last_activity_at&sort=desc", token)
+	}
+	return fetchAll(base+"/api/v4/users/"+owner+"/projects?per_page=100&page=%d&order_by=last_activity_at&sort=desc", token)
+}
 
 func FetchRepositories(api_url string, owner string, token string, parent_folder string) []*types.Repository {
 
 	result := make([]*types.Repository, 0)
 
-	orgas_url := fmt.Sprintf("%s/api/v4/groups/%s/projects?per_page=100&order_by=last_activity_at&sort=desc", api_url, owner)
-	users_url := fmt.Sprintf("%s/api/v4/users/%s/projects?per_page=100&order_by=last_activity_at&sort=desc", api_url, owner)
+	repositories := fetchEndpoint(api_url, owner, "groups", token)
+	if len(repositories) == 0 {
+		repositories = fetchEndpoint(api_url, owner, "users", token)
+	}
 
-	orga_repositories, orga_status, orga_err := fetchAPI(orgas_url, token)
+	prefix := strings.ToLower(owner) + "/"
 
-	if orga_err == nil && orga_status == http.StatusOK {
-
-		for _, remote_repository := range orga_repositories {
-
-			if remote_repository.Name != "" && strings.HasPrefix(remote_repository.PathWithNamespace, owner + "/") {
-
-				repository := types.NewRepository(remote_repository.Name, parent_folder + "/" + remote_repository.Name + "/.git")
-				result = append(result, repository)
-
-			}
-
+	for _, remote_repository := range repositories {
+		name := remote_repository.Path
+		if name == "" {
+			name = remote_repository.Name
 		}
-
-	} else {
-
-		user_repositories, user_status, user_err := fetchAPI(users_url, token)
-
-		if user_err == nil && user_status == http.StatusOK {
-
-			for _, remote_repository := range user_repositories {
-
-				if remote_repository.Name != "" && strings.HasPrefix(remote_repository.PathWithNamespace, owner + "/") {
-
-					repository := types.NewRepository(remote_repository.Name, parent_folder + "/" + remote_repository.Name + "/.git")
-					result = append(result, repository)
-
-				}
-
-			}
-
+		if name == "" || !utils_strings.IsName(name) {
+			continue
 		}
-
+		if !strings.HasPrefix(strings.ToLower(remote_repository.PathWithNamespace), prefix) {
+			continue
+		}
+		repository := types.NewRepository(name, parent_folder+"/"+name+"/.git")
+		repository.IsPublic = !remote_repository.Private
+		if remote_repository.DefaultBranch != "" {
+			repository.CurrentBranch = remote_repository.DefaultBranch
+		}
+		result = append(result, repository)
 	}
 
 	return result
 
 }
-
