@@ -53,28 +53,31 @@ queued manner once confirmed in a preceding overview dialog.
   is displayed when the repository was discovered online on `github`, `gitlab`,
   `gitea` or `gogs` services, and wasn't cloned locally (yet).
 
-- The [Fix](/source/actions/Fix.go) action is displayed for a `merge conflict`,
-  `detached HEAD` or otherwise unmergeable changes where the `index` differs
-  too much from the `work tree`.
+- The [Fix](/source/actions/Fix.go) action is displayed for a `merge conflict`
+  or `detached HEAD`. It opens a terminal at the repository folder so you can
+  resolve the state yourself.
 
-- The [Commit](/source/actions/Commit.go) action is displayed when the `index`
-  differs from `work tree` and uncommited local changes exist.
+- The [Commit](/source/actions/Commit.go) action is displayed when local
+  changes exist. It opens a terminal at the repository folder so you can commit
+  yourself.
 
-- The [Pull](/source/actions/Pull.go) action pulls changes from all remotes,
-  and assumes that the current branch is in a clean state. After the initial
-  `git fetch` it will attempt to `git diff` against `origin/<branch>` to
-  figure out whether a `git merge origin/<branch>` is possible.
+- The [Pull](/source/actions/Pull.go) action fetches all remotes and merges
+  `origin/<branch>` when the branch is clean and behind. Non-origin fetch
+  failures are reported as warnings in the app; failing merges are errors.
 
-- The [Push](/source/actions/Push.go) action pushes changes to all remotes,
-  and assumes that the current branch is in a clean and merged state.
+- The [Push](/source/actions/Push.go) action pushes the current branch to all
+  remotes in sorted order. If only some remotes fail, the app shows why each
+  failed remote rejected the push.
 
-- The [Backup](/source/actions/Backup.go) action exports a repository into
-  a backup folder that will store the compressed file under the file path
-  `~/Backup/{{owner}}/{{repo}}.tar.gz`.
+- The [Backup](/source/actions/Backup.go) action atomically creates
+  `~/Backup/{{owner}}/{{repo}}.tar.gz`. The previous archive is rotated to
+  `~/Backup/{{owner}}/{{repo}}.tar.gz.bak` so the latest backup and the
+  second-to-last backup are kept.
 
 - The [Restore](/source/actions/Restore.go) action imports a repository from a backup folder's compressed
   file into the `~/Software/<organization or user>/<repository>` repository. If that repository already exists,
-  it is renamed to `<repository>.bak` to prevent loss of changes.
+  it is renamed to `<repository>.bak` (or a timestamped `.bak-*` folder if `.bak` already exists) to prevent loss of
+  changes. Archives are validated before extraction and failures leave the live repository untouched.
 
 
 ## Services
@@ -91,20 +94,25 @@ available and hosted remote repositories:
 
 ## Settings
 
-Settings are stored per owner (organization or username) and are automatically applied to the
-local repositories below `~/Software/{{owner}}/{{repo}}`. The settings file is read from and
-written to the `--config` path (default `~/.config/git-evac/git-evac.json`).
+Settings are stored per owner (organization or username) and are applied explicitly to
+local repositories below `~/Software/{{owner}}/{{repo}}` using the `FixRemotes` and
+`FixIdentity` actions (available as batch actions in the Repositories view). The settings file
+is read from and written atomically to the `--config` path (default
+`~/.config/git-evac/git-evac.json`). If an existing config is invalid, it is backed up inside the
+same directory, defaults are started, and a warning is shown in the app.
 
 - `Remotes` are URL templates that use the `{{owner}}` and `{{repo}}` placeholders, for example
-  `ssh://git@github.com/{{owner}}/{{repo}}.git`. Missing remotes are added automatically, but
-  existing remotes are never overwritten unless the `FixRemotes` action is triggered.
+  `ssh://git@github.com/{{owner}}/{{repo}}.git`. The `FixRemotes` action opens a dialog showing
+  the rendered remotes for the repository and, on confirmation, adds missing remotes and updates
+  existing remote URLs to the rendered templates. Unrelated remotes are left untouched and
+  identities are not modified.
 - `Identities` store the SSH key, Git user name and Git user e-mail. The `identity` property of an
   owner selects the default identity for all its repositories.
 - `Services` are the API endpoints (and tokens) used to discover hosted repositories.
 
-Individual repositories can **pin** their own overrides from the Repositories view. A pinned entry
-takes precedence over the owner defaults, and a pinned `null` value removes an inherited remote
-(which is useful when only some repositories of an owner are public and the rest are private).
+The separate Pin action has been replaced by the Fix Remotes dialog. Legacy per-repository
+override entries in old config files are still readable, but Fix Remotes uses the owner-level
+remote definitions as the source of truth.
 
 
 ## Work-in-Progress
@@ -169,3 +177,21 @@ like this; it would be awesome if you would sponsor this project:
 
 https://github.com/sponsors/cookiengineer
 
+
+
+## Testing
+
+The sandboxed end-to-end suite lives in [`e2e-tests/`](./e2e-tests). It creates temporary
+profiles, folders and Git repositories strictly below `/tmp/git-evac-e2e-*`, overrides the
+`Backup` and `Software` paths per test, and never touches the real `~/Backup` or `~/Software`:
+
+```bash
+cd source && go test ./...
+cd ../e2e-tests && go test ./...
+```
+
+The suite also includes a headless Chromium browser smoke test for the Fix Remotes dialog. It builds
+the WASM app into a temporary folder, starts Chromium with Chrome DevTools Protocol and a
+temporary profile directory under `/tmp/git-evac-chromium-*`, and verifies the Fix Remotes workflow
+without blocking the WASM event loop. Set `CHROME_BIN` to override the Chromium executable
+path; the test is skipped if `chromium` or `node` is unavailable.
