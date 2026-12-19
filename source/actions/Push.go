@@ -1,65 +1,107 @@
 package actions
 
-import "git-evac/structs"
-import "errors"
-import "os/exec"
-import "sort"
-import "strings"
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
 
-func Push(profile *structs.Profile, owner_name string, repo_name string) error {
+	"git-evac/structs"
+	"git-evac/types"
+	gitutil "git-evac/utils/git"
+	utils_strings "git-evac/utils/strings"
+)
 
-	if profile.HasRepositoryOwner(owner_name) {
+func Push(profile *structs.Profile, owner_name string, repo_name string) ([]types.Warning, error) {
 
-		owner := profile.GetRepositoryOwner(owner_name)
+	warnings := make([]types.Warning, 0)
 
-		if owner != nil && owner.HasRepository(repo_name) {
+	if !utils_strings.IsName(owner_name) || !utils_strings.IsName(repo_name) {
+		return warnings, errors.New("Invalid owner or repository name")
+	}
 
-			repository := owner.GetRepository(repo_name)
-			messages := make(map[string]string)
+	if !profile.HasRepository(owner_name, repo_name) {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" does not exist", owner_name, repo_name))
+	}
 
-			for remote := range repository.SnapshotRemotes() {
+	repository := profile.GetRepository(owner_name, repo_name)
 
-				cmd := exec.Command("git", "push", remote, repository.GetCurrentBranch())
-				folder := repository.GetFolder()
+	if repository == nil {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" does not exist", owner_name, repo_name))
+	}
 
-				if strings.HasSuffix(folder, "/.git") {
-					folder = folder[0:len(folder)-5]
-				}
+	repository.Status()
 
-				cmd.Dir = folder
+	if !repository.IsCloned() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" is not cloned", owner_name, repo_name))
+	}
 
-				msg0, err0 := cmd.Output()
+	if repository.IsDetachedHead() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has a detached HEAD", owner_name, repo_name))
+	}
 
-				if err0 == nil {
-					// Do Nothing
-				} else {
-					messages[remote] = strings.TrimSpace(string(msg0))
-				}
+	if repository.HasConflict() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has unresolved merge conflicts", owner_name, repo_name))
+	}
 
-			}
+	if repository.NeedsCommit() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has uncommitted local changes", owner_name, repo_name))
+	}
 
-			if len(messages) == 0 {
-				return nil
-			} else {
+	remotes := repository.SnapshotRemotes()
 
-				remotes := make([]string, 0)
+	if len(remotes) == 0 {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has no remotes", owner_name, repo_name))
+	}
 
-				for remote, _ := range messages {
-					remotes = append(remotes, remote)
-				}
+	branch := repository.GetCurrentBranch()
 
-				sort.Strings(remotes)
+	if branch == "" || branch == "HEAD" {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has no current branch", owner_name, repo_name))
+	}
 
-				return errors.New("Repository \"" + owner_name + "/" + repo_name + "\"'s remotes \"" + strings.Join(remotes, ",") + " unreachable")
+	workdir := repository.WorkDir()
 
-			}
+	remote_names := make([]string, 0, len(remotes))
+	for name := range remotes {
+		remote_names = append(remote_names, name)
+	}
+	sort.Strings(remote_names)
 
-		} else {
-			return errors.New("Repository \"" + owner_name + "/" + repo_name + "\" does not exist")
+	failed := 0
+
+	for _, remote := range remote_names {
+
+		if strings.HasPrefix(remote, "-") {
+			failed++
+			warnings = append(warnings, types.Warning{
+				Kind:    "push",
+				Message: fmt.Sprintf("Refused to push to invalid remote name \"%s\"", remote),
+				Remote:  remote,
+			})
+			continue
 		}
 
-	} else {
-		return errors.New("Owner \"" + owner_name + "\" does not exist")
+		result, err := gitutil.Run(workdir, "push", "--", remote, branch)
+		if err != nil {
+			failed++
+			warnings = append(warnings, types.Warning{
+				Kind:    "push",
+				Message: fmt.Sprintf("Failed to push branch \"%s\" to remote \"%s\"", branch, remote),
+				Remote:  remote,
+				Details: strings.TrimSpace(result.Combined),
+			})
+		}
+
 	}
+
+	repository.Status()
+	profile.UpdateRepositorySettingsStatus(profile.Settings.GetOwner(owner_name), owner_name, repo_name, repository)
+
+	if failed == len(remote_names) {
+		return warnings, errors.New("Failed to push to all remotes")
+	}
+
+	return warnings, nil
 
 }

@@ -1,43 +1,67 @@
 package actions
 
-import "git-evac/structs"
-import "errors"
-import "os/exec"
-import "strings"
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 
-func Terminal(profile *structs.Profile, owner_name string, repo_name string) error {
+	"git-evac/structs"
+	"git-evac/types"
+	utils_strings "git-evac/utils/strings"
+)
 
-	if profile.HasRepositoryOwner(owner_name) {
+func Terminal(profile *structs.Profile, owner_name string, repo_name string) ([]types.Warning, error) {
 
-		owner := profile.GetRepositoryOwner(owner_name)
+	warnings := make([]types.Warning, 0)
 
-		if owner != nil && owner.HasRepository(repo_name) {
-
-			repository := owner.GetRepository(repo_name)
-
-			cmd := exec.Command("kitty")
-			folder := repository.GetFolder()
-
-			if strings.HasSuffix(folder, "/.git") {
-				folder = folder[0:len(folder)-5]
-			}
-
-			cmd.Dir = folder
-
-			_, err0 := cmd.Output()
-
-			if err0 == nil {
-				return nil
-			} else {
-				return err0
-			}
-
-		} else {
-			return errors.New("Repository \"" + owner_name + "/" + repo_name + "\" does not exist")
-		}
-
-	} else {
-		return errors.New("Owner \"" + owner_name + "\" does not exist")
+	if !utils_strings.IsName(owner_name) || !utils_strings.IsName(repo_name) {
+		return warnings, errors.New("Invalid owner or repository name")
 	}
+
+	repository := profile.GetRepository(owner_name, repo_name)
+
+	if repository == nil {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" does not exist", owner_name, repo_name))
+	}
+
+	repository.Status()
+
+	if !repository.IsCloned() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" is not cloned", owner_name, repo_name))
+	}
+
+	workdir := repository.WorkDir()
+
+	command := strings.TrimSpace(os.Getenv("GIT_EVAC_TERMINAL"))
+	if command == "" {
+		command = "kitty"
+	}
+
+	parts := strings.Fields(command)
+	if len(parts) == 0 {
+		return warnings, errors.New("Terminal command is empty")
+	}
+
+	var cmd *exec.Cmd
+
+	if filepath.Base(parts[0]) == "kitty" {
+		args := append([]string{"--directory", workdir}, parts[1:]...)
+		cmd = exec.Command(parts[0], args...)
+		cmd.Dir = workdir
+	} else {
+		cmd = exec.Command(parts[0], parts[1:]...)
+		cmd.Dir = workdir
+	}
+
+	if err := cmd.Start(); err != nil {
+		return warnings, errors.New("Failed to open terminal: " + err.Error())
+	}
+
+	go cmd.Wait()
+
+	return warnings, nil
 
 }

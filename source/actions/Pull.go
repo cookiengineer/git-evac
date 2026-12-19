@@ -1,136 +1,152 @@
 package actions
 
-import "git-evac/structs"
-import "bytes"
-import "errors"
-import "os/exec"
-import "sort"
-import "strings"
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
 
-func Pull(profile *structs.Profile, owner_name string, repo_name string) error {
+	"git-evac/structs"
+	"git-evac/types"
+	gitutil "git-evac/utils/git"
+	utils_strings "git-evac/utils/strings"
+)
 
-	if profile.HasRepositoryOwner(owner_name) {
+func Pull(profile *structs.Profile, owner_name string, repo_name string) ([]types.Warning, error) {
 
-		owner := profile.GetRepositoryOwner(owner_name)
+	warnings := make([]types.Warning, 0)
 
-		if owner != nil && owner.HasRepository(repo_name) {
+	if !utils_strings.IsName(owner_name) || !utils_strings.IsName(repo_name) {
+		return warnings, errors.New("Invalid owner or repository name")
+	}
 
-			repository := owner.GetRepository(repo_name)
-			folder := repository.GetFolder()
+	if !profile.HasRepository(owner_name, repo_name) {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" does not exist", owner_name, repo_name))
+	}
 
-			if strings.HasSuffix(folder, "/.git") {
-				folder = folder[0:len(folder)-5]
-			}
+	repository := profile.GetRepository(owner_name, repo_name)
 
-			// 1. git fetch --all
-			var stdout_fetch bytes.Buffer
-			var stderr_fetch bytes.Buffer
+	if repository == nil {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" does not exist", owner_name, repo_name))
+	}
 
-			cmd_fetch := exec.Command("git", "fetch", "--all")
-			cmd_fetch.Dir = folder
-			cmd_fetch.Stdout = &stdout_fetch
-			cmd_fetch.Stderr = &stderr_fetch
+	repository.Status()
 
-			err_fetch := cmd_fetch.Run()
+	if !repository.IsCloned() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" is not cloned", owner_name, repo_name))
+	}
 
-			if err_fetch == nil {
+	if repository.IsDetachedHead() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has a detached HEAD", owner_name, repo_name))
+	}
 
-				// 2. git diff --name-status master..origin/master
-				var stdout_diff bytes.Buffer
-				var stderr_diff bytes.Buffer
+	if repository.HasConflict() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has unresolved merge conflicts", owner_name, repo_name))
+	}
 
-				cmd_diff := exec.Command(
-					"git",
-					"diff",
-					"--name-status",
-					repository.GetCurrentBranch() + "..origin/" + repository.GetCurrentBranch(),
-				)
-				cmd_diff.Dir = folder
-				cmd_diff.Stdout = &stdout_diff
-				cmd_diff.Stderr = &stderr_diff
+	if repository.NeedsCommit() {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has uncommitted local changes", owner_name, repo_name))
+	}
 
-				err_diff := cmd_diff.Run()
+	workdir := repository.WorkDir()
+	remotes := repository.SnapshotRemotes()
 
-				if err_diff == nil {
+	if _, ok := remotes["origin"]; !ok {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has no origin remote", owner_name, repo_name))
+	}
 
-					diff_status := strings.TrimSpace(stdout_diff.String())
+	// Fetch origin first; it is the source of truth for merges.
+	origin_result, origin_err := gitutil.Run(workdir, "fetch", "--prune", "origin")
+	if origin_err != nil {
+		return warnings, gitutil.Error(origin_result, origin_err, "Failed to fetch origin remote")
+	}
 
-					if diff_status == "" {
-						// No remote changes, no merge necessary
-						return nil
-					} else {
+	remote_names := make([]string, 0, len(remotes))
+	for name := range remotes {
+		if name != "origin" {
+			remote_names = append(remote_names, name)
+		}
+	}
+	sort.Strings(remote_names)
 
-						// Remote changes could look like this:
-						// M       CONFLICT.txt
-						// TODO: M might be an indicator of potential merge conflict
+	for _, remote := range remote_names {
+		if strings.HasPrefix(remote, "-") {
+			continue
+		}
+		result, err := gitutil.Run(workdir, "fetch", "--prune", remote)
+		if err != nil {
+			warnings = append(warnings, types.Warning{
+				Kind:    "fetch",
+				Message: fmt.Sprintf("Failed to fetch remote \"%s\"", remote),
+				Remote:  remote,
+				Details: strings.TrimSpace(result.Combined),
+			})
+		}
+	}
 
-						// 3. git merge --no-edit origin/master
-						var stdout_merge bytes.Buffer
-						var stderr_merge bytes.Buffer
+	branch := repository.GetCurrentBranch()
+	if branch == "" || branch == "HEAD" {
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" has no current branch", owner_name, repo_name))
+	}
 
-						cmd_merge := exec.Command(
-							"git",
-							"merge",
-							"--no-edit",
-							"origin/" + repository.GetCurrentBranch(),
-						)
-						cmd_merge.Dir = folder
-						cmd_merge.Stdout = &stdout_merge
-						cmd_merge.Stderr = &stderr_merge
+	origin_ref := "origin/" + branch
 
-						err_merge := cmd_merge.Run()
+	count_result, count_err := gitutil.Run(workdir, "rev-list", "--left-right", "--count", origin_ref+"...HEAD")
+	if count_err != nil {
+		return warnings, gitutil.Error(count_result, count_err, fmt.Sprintf("Failed to compare branch with %s", origin_ref))
+	}
 
-						if err_merge == nil {
-							// Remote changes, no local changes, merge successful
-							return nil
-						} else {
+	fields := strings.Fields(strings.TrimSpace(count_result.Stdout))
+	if len(fields) != 2 {
+		return warnings, errors.New("Failed to parse ahead/behind information")
+	}
 
-							conflicts := make(map[string]bool)
-							lines := strings.Split(strings.TrimSpace(stdout_merge.String()), "\n")
+	behind, err1 := strconv.Atoi(fields[0])
+	ahead, err2 := strconv.Atoi(fields[1])
 
-							for _, line := range lines {
+	if err1 != nil || err2 != nil {
+		return warnings, errors.New("Failed to parse ahead/behind information")
+	}
 
-								if strings.HasPrefix(line, "CONFLICT") && strings.Contains(line, "Merge conflict in ") {
-									filepath := strings.TrimSpace(line[strings.Index(line, "Merge conflict in ")+18:])
-									conflicts[filepath] = true
-								}
+	_ = ahead
 
-							}
+	if behind == 0 {
+		repository.Status()
+		profile.UpdateRepositorySettingsStatus(profile.Settings.GetOwner(owner_name), owner_name, repo_name, repository)
+		return warnings, nil
+	}
 
-							if len(conflicts) == 0 {
-								return nil
-							} else {
+	merge_result, merge_err := gitutil.Run(workdir, "merge", "--no-edit", "--", origin_ref)
+	if merge_err != nil {
 
-								files := make([]string, 0)
-
-								for file, _ := range conflicts {
-									files = append(files, file)
-								}
-
-								sort.Strings(files)
-
-								return errors.New("Repository \"" + owner_name + "/" + repo_name + "\" failed to merge changes for files \"" + strings.Join(files, "\", \"") + "\"")
-
-							}
-
-						}
-
-					}
-
-				} else {
-					return errors.New("Repository \"" + owner_name + "/" + repo_name + "\" failed to diff against origin remote")
+		conflicts := make([]string, 0)
+		if conflict_result, conflict_err := gitutil.Run(workdir, "diff", "--name-only", "--diff-filter=U"); conflict_err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(conflict_result.Stdout), "\n") {
+				file := strings.TrimSpace(line)
+				if file != "" {
+					conflicts = append(conflicts, file)
 				}
-
-			} else {
-				return errors.New("Repository \"" + owner_name + "/" + repo_name + "\" failed to fetch all remotes")
 			}
-
-		} else {
-			return errors.New("Repository \"" + owner_name + "/" + repo_name + "\" does not exist")
 		}
 
-	} else {
-		return errors.New("Owner \"" + owner_name + "\" does not exist")
+		sort.Strings(conflicts)
+
+		details := strings.TrimSpace(merge_result.Combined)
+		if len(conflicts) > 0 {
+			details = details + " (conflicted files: " + strings.Join(conflicts, ", ") + ")"
+		}
+
+		repository.Status()
+		profile.UpdateRepositorySettingsStatus(profile.Settings.GetOwner(owner_name), owner_name, repo_name, repository)
+
+		return warnings, errors.New(fmt.Sprintf("Repository \"%s/%s\" failed to merge %s: %s", owner_name, repo_name, origin_ref, details))
+
 	}
+
+	repository.Status()
+	profile.UpdateRepositorySettingsStatus(profile.Settings.GetOwner(owner_name), owner_name, repo_name, repository)
+
+	return warnings, nil
 
 }
