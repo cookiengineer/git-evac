@@ -1,19 +1,37 @@
 package server
 
-import "git-evac/structs"
-import "net/http"
-import "strconv"
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"time"
 
-func Serve(profile *structs.Profile) bool {
+	"git-evac/structs"
+)
+
+func jsonMarshalImpl(value interface{}) ([]byte, error) {
+	return json.MarshalIndent(value, "", "\t")
+}
+
+func Serve(profile *structs.Profile, handler http.Handler) bool {
 
 	var result bool
 
 	profile.Console.Group("Serve()")
-	profile.Console.Log("Listening on http://localhost:" + strconv.FormatUint(uint64(profile.Settings.Port), 10))
+	profile.Console.Log("Listening on http://127.0.0.1:" + strconv.FormatUint(uint64(profile.Settings.GetPort()), 10))
 
-	err1 := http.ListenAndServe(":"+strconv.FormatUint(uint64(profile.Settings.Port), 10), nil)
+	server := &http.Server{
+		Addr:              "127.0.0.1:" + strconv.FormatUint(uint64(profile.Settings.GetPort()), 10),
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
-	if err1 == nil {
+	err1 := server.ListenAndServe()
+
+	if err1 != nil && err1 != http.ErrServerClosed {
+		profile.Console.Error(err1.Error())
+	} else if err1 == nil {
 		result = true
 	}
 

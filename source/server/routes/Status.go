@@ -1,41 +1,25 @@
 package routes
 
-import "git-evac/schemas"
-import "git-evac/structs"
-import "encoding/json"
-import "net/http"
+import (
+	"net/http"
+
+	"git-evac/schemas"
+	"git-evac/structs"
+)
 
 func Status(profile *structs.Profile, request *http.Request, response http.ResponseWriter) {
-
-	if request.Method == http.MethodGet {
-
-		owner := request.PathValue("owner")
-		repository := request.PathValue("repository")
-
-		repo := profile.GetRepository(owner, repository)
-
-		if repo != nil {
-			repo.Status()
-		}
-
-		profile.Console.Log("> " + request.Method + " /api/status/" + owner + "/" + repository + ": " + http.StatusText(http.StatusOK))
-
-		response.Header().Set("Content-Type", "application/json")
-		response.WriteHeader(http.StatusOK)
-
-		payload, _ := json.MarshalIndent(schemas.Repository{
-			Repository: repo,
-		}, "", "\t")
-		response.Write(payload)
-
-	} else {
-
-		profile.Console.Error("> " + request.Method + " /api/status: " + http.StatusText(http.StatusMethodNotAllowed))
-
-		response.Header().Set("Content-Type", "application/json")
-		response.WriteHeader(http.StatusMethodNotAllowed)
-		response.Write([]byte("{}"))
-
+	if !methodAllowed(request, http.MethodGet) {
+		methodNotAllowed(profile, request, response)
+		return
 	}
-
+	owner := request.PathValue("owner")
+	repository := request.PathValue("repository")
+	repo := profile.GetRepository(owner, repository)
+	if repo == nil {
+		writeError(response, http.StatusNotFound, "Repository \""+owner+"/"+repository+"\" does not exist")
+		return
+	}
+	repo.Status()
+	profile.UpdateRepositorySettingsStatus(profile.Settings.GetOwner(owner), owner, repository, repo)
+	writeJSON(response, http.StatusOK, schemas.Repository{Repository: repo})
 }

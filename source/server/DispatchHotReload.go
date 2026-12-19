@@ -7,14 +7,14 @@ import "os"
 import "os/exec"
 import "strings"
 
-func DispatchHotReload(profile *structs.Profile) bool {
+func DispatchHotReload(mux *http.ServeMux, profile *structs.Profile) bool {
 
 	var result bool
 
 	fs := http.FS(*profile.Filesystem)
 	fsrv := http.FileServer(fs)
 
-	http.HandleFunc("/wasm_exec.js", func(response http.ResponseWriter, request *http.Request) {
+	mux.HandleFunc("/wasm_exec.js", func(response http.ResponseWriter, request *http.Request) {
 
 		if request.Method == http.MethodGet {
 
@@ -153,7 +153,7 @@ func DispatchHotReload(profile *structs.Profile) bool {
 
 	})
 
-	http.HandleFunc("/main.wasm", func(response http.ResponseWriter, request *http.Request) {
+	mux.HandleFunc("/main.wasm", func(response http.ResponseWriter, request *http.Request) {
 
 		if request.Method == http.MethodGet {
 
