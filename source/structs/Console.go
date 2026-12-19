@@ -47,11 +47,11 @@ func NewConsole(stdout *os.File, stderr *os.File, offset int) *Console {
 
 	console.Messages = make([]ConsoleMessage, 0)
 	console.methods = map[string]bool{
-		"Group": true,
-		"Log": true,
-		"Info": true,
-		"Warn": true,
-		"Error": true,
+		"Group":    true,
+		"Log":      true,
+		"Info":     true,
+		"Warn":     true,
+		"Error":    true,
 		"Progress": true,
 	}
 
@@ -265,7 +265,7 @@ func (console *Console) Render(target *Console) {
 	}
 
 	preserved := console.SnapshotMessages()
-	height    := target.GetHeight()
+	height := target.GetHeight()
 
 	if height > 0 && len(preserved) > height {
 
@@ -348,27 +348,27 @@ func (console *Console) Length() int {
 }
 
 // func (console *Console) ClearScreen() {
-// 
+//
 // 	message := NewConsoleMessage("Clear", "")
-// 
+//
 // 	if console.HasErrors() == false {
-// 
+//
 // 		if console.Stdout != nil {
-// 
+//
 // 			// Clear Screen and Reset Cursor
 // 			console.Stdout.WriteString("\u001b[2J\u001b[0f")
-// 
+//
 // 			// Clear Scroll Buffer
 // 			console.Stdout.WriteString("\u001b[3J")
-// 
+//
 // 		}
-// 
+//
 // 		console.mutex.Lock()
 // 		console.Messages = append(console.Messages, message)
 // 		console.mutex.Unlock()
-// 
+//
 // 	}
-// 
+//
 // }
 
 func (console *Console) Clear(raw string) {
@@ -381,7 +381,7 @@ func (console *Console) Clear(raw string) {
 	messages := console.SnapshotMessages()
 
 	found_start := -1
-	found_end   := -1
+	found_end := -1
 
 	for m := 0; m < len(messages); m++ {
 
@@ -427,7 +427,7 @@ func (console *Console) Clear(raw string) {
 
 		console.mutex.Lock()
 		console.Messages = make([]ConsoleMessage, 0)
-		console.offset   = 0
+		console.offset = 0
 		console.mutex.Unlock()
 
 		if console.Stdout != nil {
@@ -445,7 +445,7 @@ func (console *Console) Clear(raw string) {
 		if height > 0 && len(preserved) > height {
 
 			console.mutex.Lock()
-			console.Messages = preserved[0:len(preserved)-height]
+			console.Messages = preserved[0 : len(preserved)-height]
 			console.mutex.Unlock()
 
 			preserved = preserved[len(preserved)-height:]
@@ -557,7 +557,7 @@ func (console *Console) Log(raw string) {
 	if console.UseMethod("Log") == true {
 
 		indent := toConsoleIndent(console.GetOffset())
-		lines  := message.Lines()
+		lines := message.Lines()
 
 		if len(lines) > 0 && console.Stdout != nil {
 
@@ -594,7 +594,7 @@ func (console *Console) Error(raw string) {
 	if console.UseMethod("Error") == true {
 
 		indent := toConsoleIndent(console.GetOffset())
-		lines  := message.Lines()
+		lines := message.Lines()
 
 		if len(lines) > 0 && console.Stderr != nil {
 
@@ -631,7 +631,7 @@ func (console *Console) Info(raw string) {
 	if console.UseMethod("Info") == true {
 
 		indent := toConsoleIndent(console.GetOffset())
-		lines  := message.Lines()
+		lines := message.Lines()
 
 		if len(lines) > 0 && console.Stdout != nil {
 
@@ -673,7 +673,7 @@ func (console *Console) Progress(raw string) {
 	if console.UseMethod("Progress") == true {
 
 		indent := toConsoleIndent(console.GetOffset())
-		lines  := message.Lines()
+		lines := message.Lines()
 
 		if len(lines) == 1 {
 
@@ -692,7 +692,7 @@ func (console *Console) Progress(raw string) {
 
 				}
 
-				if last_progress != -1 && last_progress == len(console.Messages) - 1 {
+				if last_progress != -1 && last_progress == len(console.Messages)-1 {
 
 					last_message := console.Messages[last_progress]
 
@@ -710,7 +710,7 @@ func (console *Console) Progress(raw string) {
 
 						}
 
-						console.Messages[len(console.Messages) - 1] = message
+						console.Messages[len(console.Messages)-1] = message
 
 					} else {
 
@@ -775,7 +775,7 @@ func (console *Console) Warn(raw string) {
 	if console.UseMethod("Warn") == true {
 
 		indent := toConsoleIndent(console.GetOffset())
-		lines  := message.Lines()
+		lines := message.Lines()
 
 		if len(lines) > 0 && console.Stdout != nil {
 

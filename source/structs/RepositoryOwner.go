@@ -44,7 +44,7 @@ func (owner *RepositoryOwner) AddRepository(name string) bool {
 
 	if ok == false {
 
-		owner.Repositories[name] = types.NewRepository(name, owner.Folder + "/" + name + "/.git")
+		owner.Repositories[name] = types.NewRepository(name, owner.Folder+"/"+name+"/.git")
 		result = true
 
 	}

@@ -44,7 +44,7 @@ func (owner *BackupOwner) AddBackup(name string) bool {
 
 	if ok == false {
 
-		owner.Backups[name] = types.NewBackup(name, owner.Folder + "/" + name + ".tar.gz")
+		owner.Backups[name] = types.NewBackup(name, owner.Folder+"/"+name+".tar.gz")
 		result = true
 
 	}

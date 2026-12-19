@@ -1,8 +1,8 @@
 package structs
 
+import "git-evac/types"
 import "io/fs"
 import os_user "os/user"
-
 import "sync"
 
 type Profile struct {
@@ -11,6 +11,7 @@ type Profile struct {
 	Repositories map[string]*RepositoryOwner `json:"repositories"`
 	Settings     *Settings                   `json:"settings"`
 	Console      *Console                    `json:"console"`
+	Warnings     []types.Warning             `json:"warnings"`
 	Filesystem   *fs.FS                      `json:"-"`
 }
 
@@ -20,6 +21,7 @@ func NewProfile(console *Console, settings *Settings) *Profile {
 
 	profile.Backups = make(map[string]*BackupOwner)
 	profile.Repositories = make(map[string]*RepositoryOwner)
+	profile.Warnings = make([]types.Warning, 0)
 
 	if console != nil {
 		profile.Console = console
@@ -37,6 +39,8 @@ func NewProfile(console *Console, settings *Settings) *Profile {
 
 		if err == nil {
 			profile.Settings = NewSettings(user.HomeDir+"/Backup", user.HomeDir+"/Software", 3000)
+		} else {
+			profile.Settings = NewSettings("", "", 3000)
 		}
 
 	}
@@ -47,26 +51,67 @@ func NewProfile(console *Console, settings *Settings) *Profile {
 
 }
 
+func (profile *Profile) AddWarning(warning types.Warning) {
+
+	profile.mutex.Lock()
+	profile.Warnings = append(profile.Warnings, warning)
+	profile.mutex.Unlock()
+
+}
+
+func (profile *Profile) SetWarnings(warnings []types.Warning) {
+
+	profile.mutex.Lock()
+	profile.Warnings = append([]types.Warning{}, warnings...)
+	profile.mutex.Unlock()
+
+}
+
+func (profile *Profile) SnapshotWarnings() []types.Warning {
+
+	profile.mutex.RLock()
+	defer profile.mutex.RUnlock()
+
+	result := make([]types.Warning, len(profile.Warnings))
+	copy(result, profile.Warnings)
+	return result
+
+}
+
 func (profile *Profile) Update(settings *Settings) {
 
-	if settings != nil {
+	if settings == nil {
+		return
+	}
 
-		profile.mutex.Lock()
+	profile.mutex.Lock()
+	if profile.Settings == nil {
+		profile.Settings = NewSettings(settings.GetBackup(), settings.GetFolder(), settings.GetPort())
+		profile.Settings.SetConfig(settings.GetConfig())
+	}
+	target := profile.Settings
+	profile.mutex.Unlock()
 
-		target := profile.Settings
+	target.SetBackup(settings.GetBackup())
+	target.SetFolder(settings.GetFolder())
+	target.SetPort(settings.GetPort())
+	if settings.GetConfig() != "" {
+		target.SetConfig(settings.GetConfig())
+	}
+	target.SetOwners(settings.GetOwners())
 
-		if target == nil {
-			target = NewSettings(settings.GetBackup(), settings.GetFolder(), settings.GetPort())
-			target.SetConfig(settings.GetConfig())
-			profile.Settings = target
+}
+
+func (profile *Profile) RefreshStatus() {
+
+	for owner_name, owner := range profile.SnapshotRepositories() {
+
+		settings_owner := profile.Settings.GetOwner(owner_name)
+
+		for repository_name, repo := range owner.SnapshotRepositories() {
+			repo.Status()
+			profile.UpdateRepositorySettingsStatus(settings_owner, owner_name, repository_name, repo)
 		}
-
-		profile.mutex.Unlock()
-
-		target.SetBackup(settings.GetBackup())
-		target.SetFolder(settings.GetFolder())
-		target.SetPort(settings.GetPort())
-		target.SetOwners(settings.GetOwners())
 
 	}
 
@@ -77,14 +122,7 @@ func (profile *Profile) Refresh() {
 	profile.RefreshBackups()
 	profile.RefreshLocalRepositories()
 	profile.RefreshServiceRepositories()
-
-	for _, owner := range profile.SnapshotRepositories() {
-
-		for _, repo := range owner.SnapshotRepositories() {
-			repo.Status()
-		}
-
-	}
+	profile.RefreshStatus()
 
 }
 

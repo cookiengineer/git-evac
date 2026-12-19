@@ -1,35 +1,69 @@
 package paths
 
-import os_user "os/user"
-import "path/filepath"
-import "strings"
+import (
+	os_user "os/user"
+	"path/filepath"
+	"strings"
+)
 
-func IsFolder(path string) bool {
+// NormalizeFolder expands a leading "~/" using the current user's home
+// directory (or HOME where appropriate), cleans the path and verifies that it
+// is an absolute path that does not point to the filesystem root.
+func NormalizeFolder(path string) (string, bool) {
 
 	tmp := strings.TrimSpace(path)
 
+	if tmp == "" {
+		return "", false
+	}
+
 	if strings.HasPrefix(tmp, "~/") {
 
-		user, err := os_user.Current()
+		home := strings.TrimSpace(userHomeDir())
 
-		if err == nil {
-			tmp = user.HomeDir + "/" + tmp[2:]
+		if home == "" {
+			if env, err := os_user.Current(); err == nil && env.HomeDir != "" {
+				home = env.HomeDir
+			}
 		}
 
-	} else if strings.Contains(tmp, "~") {
-		tmp = ""
-	}
-
-	if strings.HasPrefix(tmp, "/") {
-
-		resolved, err := filepath.Abs(tmp)
-
-		if err == nil && resolved == tmp {
-			return true
+		if home == "" {
+			return "", false
 		}
 
+		tmp = filepath.Join(home, tmp[2:])
+
+	} else if strings.HasPrefix(tmp, "~") {
+		return "", false
 	}
 
-	return false
+	if !strings.HasPrefix(tmp, "/") {
+		return "", false
+	}
+
+	resolved := filepath.Clean(tmp)
+
+	if resolved == "/" || resolved == "." {
+		return "", false
+	}
+
+	if !strings.HasPrefix(resolved, "/") {
+		return "", false
+	}
+
+	return resolved, true
+
+}
+
+func IsFolder(path string) bool {
+
+	normalized, ok := NormalizeFolder(path)
+
+	if !ok {
+		return false
+	}
+
+	// A normalized path must be stored in its canonical form.
+	return normalized == path
 
 }

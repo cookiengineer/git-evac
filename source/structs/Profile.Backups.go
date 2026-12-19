@@ -39,12 +39,12 @@ func (profile *Profile) RefreshBackups() {
 
 							if info_backup.IsDir() == false && strings.HasSuffix(filename, ".tar.gz") {
 
-								backup_name := filename[0:len(filename)-7]
+								backup_name := filename[0 : len(filename)-7]
 
-								backups_on_disk[owner_name + "/" + backup_name] = true
+								backups_on_disk[owner_name+"/"+backup_name] = true
 
 								if profile.HasBackupOwner(owner_name) == false {
-									profile.AddBackupOwner(owner_name, backup_folder + "/" + owner_name)
+									profile.AddBackupOwner(owner_name, backup_folder+"/"+owner_name)
 								}
 
 								if profile.HasBackup(owner_name, backup_name) == false {
@@ -84,7 +84,7 @@ func (profile *Profile) RefreshBackups() {
 
 					for backup_name := range owner.SnapshotBackups() {
 
-						if backups_on_disk[owner_name + "/" + backup_name] == false {
+						if backups_on_disk[owner_name+"/"+backup_name] == false {
 
 							owner.mutex.Lock()
 							delete(owner.Backups, backup_name)

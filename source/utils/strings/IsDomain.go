@@ -1,33 +1,45 @@
 package strings
 
+import std_strings "strings"
+
 func IsDomain(value string) bool {
 
-	var result bool = true
+	if value == "" || len(value) > 253 {
+		return false
+	}
 
-	for v := 0; v < len(value); v++ {
+	labels := std_strings.Split(value, ".")
 
-		chr := string(value[v])
-		valid := false
+	if len(labels) < 1 {
+		return false
+	}
 
-		if chr >= "a" && chr <= "z" {
-			valid = true
-		} else if chr >= "0" && chr <= "9" {
-			valid = true
-		} else if chr == "-" {
-			valid = true
-		} else if chr == "_" {
-			valid = true
-		} else if chr == "." {
-			valid = true
+	for _, label := range labels {
+
+		if label == "" || len(label) > 63 {
+			return false
 		}
 
-		if valid == false {
-			result = false
-			break
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+
+		for i := 0; i < len(label); i++ {
+			chr := label[i]
+			if chr >= 'a' && chr <= 'z' {
+				continue
+			} else if chr >= 'A' && chr <= 'Z' {
+				continue
+			} else if chr >= '0' && chr <= '9' {
+				continue
+			} else if chr == '-' {
+				continue
+			}
+			return false
 		}
 
 	}
 
-	return result
+	return true
 
 }

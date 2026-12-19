@@ -3,6 +3,7 @@ package structs
 import "git-evac/types"
 import utils_strings "git-evac/utils/strings"
 import "encoding/json"
+import "strings"
 import "sync"
 
 // SettingsRepository holds per-repository overrides for an owner's template
@@ -103,46 +104,128 @@ func (settings *SettingsRepository) UnmarshalJSON(data []byte) error {
 
 }
 
+func (settings *SettingsRepository) Normalize() {
+
+	if settings == nil {
+		return
+	}
+
+	settings.mutex.Lock()
+	defer settings.mutex.Unlock()
+
+	settings.Name = strings.TrimSpace(settings.Name)
+	settings.DefaultIdentity = strings.TrimSpace(settings.DefaultIdentity)
+
+	identities := settings.Identities
+	remotes := settings.Remotes
+	services := settings.Services
+
+	settings.Identities = make(map[string]*types.Identity)
+	settings.Remotes = make(map[string]*types.Remote)
+	settings.Services = make(map[string]*types.Service)
+
+	for key, identity := range identities {
+		if identity == nil {
+			settings.Identities[key] = nil
+			continue
+		}
+		identity.Sanitize()
+		name := identity.GetName()
+		if utils_strings.IsName(name) {
+			settings.Identities[name] = identity
+		} else if utils_strings.IsName(strings.TrimSpace(key)) {
+			settings.Identities[key] = identity
+		}
+	}
+
+	for key, remote := range remotes {
+		if remote == nil {
+			settings.Remotes[key] = nil
+			continue
+		}
+		remote.Normalize()
+		name := remote.GetName()
+		if utils_strings.IsName(name) {
+			settings.Remotes[name] = remote
+		} else if utils_strings.IsName(strings.TrimSpace(key)) {
+			settings.Remotes[key] = remote
+		}
+	}
+
+	for key, service := range services {
+		if service == nil {
+			settings.Services[key] = nil
+			continue
+		}
+		service.Normalize()
+		name := service.GetName()
+		if utils_strings.IsName(name) {
+			settings.Services[name] = service
+		} else if utils_strings.IsName(strings.TrimSpace(key)) {
+			settings.Services[key] = service
+		}
+	}
+
+}
+
 func (settings *SettingsRepository) IsValid() bool {
+
+	if settings == nil {
+		return false
+	}
 
 	settings.mutex.RLock()
 
+	name_value := settings.Name
 	identities := make(map[string]*types.Identity, len(settings.Identities))
 	remotes := make(map[string]*types.Remote, len(settings.Remotes))
+	services := make(map[string]*types.Service, len(settings.Services))
 
-	for name, identity := range settings.Identities {
-		identities[name] = identity
+	for key, value := range settings.Identities {
+		identities[key] = value
 	}
-
-	for name, remote := range settings.Remotes {
-		remotes[name] = remote
+	for key, value := range settings.Remotes {
+		remotes[key] = value
+	}
+	for key, value := range settings.Services {
+		services[key] = value
 	}
 
 	settings.mutex.RUnlock()
 
-	valid_identities := true
-	valid_remotes := true
+	if name_value != "" && !utils_strings.IsName(name_value) {
+		return false
+	}
 
 	// A nil entry in a pinned map is a removal marker and therefore valid.
-	for name, identity := range identities {
-
-		if utils_strings.IsName(name) && identity != nil && identity.IsValid() == false {
-			valid_identities = false
-			break
+	for key, identity := range identities {
+		if !utils_strings.IsName(key) {
+			return false
 		}
-
+		if identity != nil && (!identity.IsValid() || identity.GetName() != key) {
+			return false
+		}
 	}
 
-	for name, remote := range remotes {
-
-		if utils_strings.IsName(name) && remote != nil && remote.IsValid() == false {
-			valid_remotes = false
-			break
+	for key, remote := range remotes {
+		if !utils_strings.IsName(key) {
+			return false
 		}
-
+		if remote != nil && (!remote.IsValidSchema() || remote.GetName() != key) {
+			return false
+		}
 	}
 
-	return valid_identities && valid_remotes
+	for key, service := range services {
+		if !utils_strings.IsName(key) {
+			return false
+		}
+		if service != nil && (!service.IsValid() || service.GetName() != key) {
+			return false
+		}
+	}
+
+	return true
 
 }
 

@@ -3,6 +3,7 @@ package structs
 import "git-evac/types"
 import utils_strings "git-evac/utils/strings"
 import "encoding/json"
+import "strings"
 import "sync"
 
 type SettingsOwner struct {
@@ -75,60 +76,178 @@ func (settings *SettingsOwner) UnmarshalJSON(data []byte) error {
 
 }
 
+func (settings *SettingsOwner) Normalize() {
+
+	if settings == nil {
+		return
+	}
+
+	settings.mutex.Lock()
+	defer settings.mutex.Unlock()
+
+	settings.Name = strings.TrimSpace(settings.Name)
+	settings.DefaultIdentity = strings.TrimSpace(settings.DefaultIdentity)
+
+	identities := settings.Identities
+	remotes := settings.Remotes
+	services := settings.Services
+	repositories := settings.Repositories
+
+	settings.Identities = make(map[string]*types.Identity)
+	settings.Remotes = make(map[string]*types.Remote)
+	settings.Services = make(map[string]*types.Service)
+	settings.Repositories = make(map[string]*SettingsRepository)
+
+	for key, identity := range identities {
+		if identity == nil {
+			continue
+		}
+		identity.Sanitize()
+		name := identity.GetName()
+		if utils_strings.IsName(name) {
+			settings.Identities[name] = identity
+		} else if utils_strings.IsName(strings.TrimSpace(key)) {
+			settings.Identities[key] = identity
+		}
+	}
+
+	for key, remote := range remotes {
+		if remote == nil {
+			continue
+		}
+		remote.Normalize()
+		name := remote.GetName()
+		if utils_strings.IsName(name) {
+			settings.Remotes[name] = remote
+		} else if utils_strings.IsName(strings.TrimSpace(key)) {
+			settings.Remotes[key] = remote
+		}
+	}
+
+	for key, service := range services {
+		if service == nil {
+			continue
+		}
+		service.Normalize()
+		name := service.GetName()
+		if utils_strings.IsName(name) {
+			settings.Services[name] = service
+		} else if utils_strings.IsName(strings.TrimSpace(key)) {
+			settings.Services[key] = service
+		}
+	}
+
+	for key, repository := range repositories {
+		if repository == nil {
+			continue
+		}
+		repository.Normalize()
+		name := repository.GetName()
+		if utils_strings.IsName(name) {
+			settings.Repositories[name] = repository
+		} else if utils_strings.IsName(strings.TrimSpace(key)) {
+			settings.Repositories[key] = repository
+		}
+	}
+
+}
+
 func (settings *SettingsOwner) IsValid() bool {
+
+	if settings == nil {
+		return false
+	}
 
 	settings.mutex.RLock()
 
+	name := settings.Name
+	default_identity := settings.DefaultIdentity
 	identities := make(map[string]*types.Identity, len(settings.Identities))
 	remotes := make(map[string]*types.Remote, len(settings.Remotes))
+	services := make(map[string]*types.Service, len(settings.Services))
 	repositories := make(map[string]*SettingsRepository, len(settings.Repositories))
 
-	for name, identity := range settings.Identities {
-		identities[name] = identity
+	for key, value := range settings.Identities {
+		identities[key] = value
 	}
-
-	for name, remote := range settings.Remotes {
-		remotes[name] = remote
+	for key, value := range settings.Remotes {
+		remotes[key] = value
 	}
-
-	for name, repository := range settings.Repositories {
-		repositories[name] = repository
+	for key, value := range settings.Services {
+		services[key] = value
+	}
+	for key, value := range settings.Repositories {
+		repositories[key] = value
 	}
 
 	settings.mutex.RUnlock()
 
-	valid_identities := true
-	valid_remotes := true
-	valid_repositories := true
+	if name != "" && !utils_strings.IsName(name) {
+		return false
+	}
 
-	for name, identity := range identities {
+	matching_default_identity := default_identity == ""
 
-		if utils_strings.IsName(name) && (identity == nil || identity.IsValid() == false) {
-			valid_identities = false
-			break
+	for key, identity := range identities {
+
+		if !utils_strings.IsName(key) || identity == nil || !identity.IsValid() {
+			return false
+		}
+		if identity.GetName() != key {
+			return false
+		}
+		if default_identity != "" && identity.GetName() == default_identity {
+			matching_default_identity = true
 		}
 
 	}
 
-	for name, remote := range remotes {
+	if !matching_default_identity {
+		return false
+	}
 
-		if utils_strings.IsName(name) && (remote == nil || remote.IsValid() == false) {
-			valid_remotes = false
-			break
+	for key, remote := range remotes {
+
+		if !utils_strings.IsName(key) || remote == nil || !remote.IsValidSchema() {
+			return false
+		}
+		if remote.GetName() != key {
+			return false
 		}
 
 	}
 
-	for name, repository := range repositories {
+	for key, service := range services {
 
-		if utils_strings.IsName(name) && (repository == nil || repository.IsValid() == false) {
-			valid_repositories = false
-			break
+		if !utils_strings.IsName(key) || service == nil || !service.IsValid() {
+			return false
+		}
+		if service.GetName() != key {
+			return false
 		}
 
 	}
 
-	return valid_identities && valid_remotes && valid_repositories
+	for key, repository := range repositories {
+
+		if !utils_strings.IsName(key) || repository == nil || !repository.IsValid() {
+			return false
+		}
+		if repository.GetName() != key {
+			return false
+		}
+
+		// Pinned default identity must resolve either in pinned or owner scope.
+		pinned_default := repository.GetDefaultIdentity()
+		if pinned_default != "" {
+			if repository.GetIdentity(pinned_default) == nil && identities[pinned_default] == nil {
+				return false
+			}
+		}
+
+	}
+
+	return true
 
 }
 

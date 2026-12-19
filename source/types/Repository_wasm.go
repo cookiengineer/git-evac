@@ -6,28 +6,35 @@ import "strings"
 
 func (repo *Repository) AddRemote(owner_name string, repo_name string, schema *Remote) bool {
 
+	if schema == nil {
+		return false
+	}
+
+	remote_url := schema.ToURL(owner_name, repo_name)
+	if remote_url == "" {
+		return false
+	}
+
 	repo.mutex.Lock()
 	defer repo.mutex.Unlock()
 
-	remote_name := schema.Name
-	remote_url  := schema.URL
-	remote_url   = strings.ReplaceAll(remote_url, "{{owner}}", owner_name)
-	remote_url   = strings.ReplaceAll(remote_url, "{{repo}}", repo_name)
-
-	repo.Remotes[remote_name] = NewRemote(remote_name, remote_url)
-
+	repo.Remotes[schema.GetName()] = NewRemote(schema.GetName(), remote_url)
 	return true
 
 }
 
 func (repo *Repository) ApplyIdentity(identity *Identity) error {
 
-	if identity != nil {
+	if identity != nil && identity.IsValid() {
 		repo.SetIdentity(identity.GetName())
 	}
 
 	return nil
 
+}
+
+func (repo *Repository) ReadIdentityConfig() LocalIdentityConfig {
+	return LocalIdentityConfig{}
 }
 
 func (repo *Repository) RemoveRemote(remote_name string) bool {
@@ -38,11 +45,8 @@ func (repo *Repository) RemoveRemote(remote_name string) bool {
 	_, ok := repo.Remotes[remote_name]
 
 	if ok == true {
-
 		delete(repo.Remotes, remote_name)
-
 		return true
-
 	}
 
 	return false
@@ -50,7 +54,9 @@ func (repo *Repository) RemoveRemote(remote_name string) bool {
 }
 
 func (repo *Repository) IsCloned() bool {
-	return false
+	repo.mutex.RLock()
+	defer repo.mutex.RUnlock()
+	return repo.Cloned
 }
 
 func (repo *Repository) Init() bool {
@@ -58,5 +64,13 @@ func (repo *Repository) Init() bool {
 }
 
 func (repo *Repository) Status() bool {
+	return false
+}
+
+func (repo *Repository) WorkDir() string {
+	return strings.TrimSuffix(repo.GetFolder(), "/.git")
+}
+
+func (repo *Repository) ExistsOnDisk() bool {
 	return false
 }

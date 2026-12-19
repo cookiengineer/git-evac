@@ -6,11 +6,15 @@ import services_github "git-evac/services/github"
 import services_gitlab "git-evac/services/gitlab"
 import services_gitea "git-evac/services/gitea"
 import services_gogs "git-evac/services/gogs"
+import utils_strings "git-evac/utils/strings"
 import "os"
+import "sort"
 
 func (profile *Profile) RefreshLocalRepositories() {
 
 	folder := profile.Settings.GetFolder()
+
+	settings_owners := profile.Settings.GetOwners()
 
 	stat, err := os.Stat(folder)
 
@@ -62,6 +66,10 @@ func (profile *Profile) RefreshLocalRepositories() {
 											owner.AddRepository(repository_name)
 										}
 
+									} else {
+										if repo := profile.GetRepository(owner_name, repository_name); repo != nil {
+											repo.SetService(false)
+										}
 									}
 
 								}
@@ -80,15 +88,23 @@ func (profile *Profile) RefreshLocalRepositories() {
 
 				if owners_on_disk[owner_name] == false {
 
-					if profile.RemoveRepositoryOwner(owner_name) == true {
-						profile.Console.Log("> Remove " + owner_name)
+					_, configured := settings_owners[owner_name]
+
+					if !configured {
+						if profile.RemoveRepositoryOwner(owner_name) == true {
+							profile.Console.Log("> Remove " + owner_name)
+						}
 					}
 
 				} else {
 
-					for repository_name := range owner.SnapshotRepositories() {
+					for repository_name, repository := range owner.SnapshotRepositories() {
 
 						if repositories_on_disk[owner_name+"/"+repository_name] == false {
+
+							if repository.IsServiceRepository() {
+								continue
+							}
 
 							if owner.RemoveRepository(repository_name) == true {
 								profile.Console.Log("> Remove " + owner_name + "/" + repository_name)
@@ -96,48 +112,6 @@ func (profile *Profile) RefreshLocalRepositories() {
 
 						}
 
-					}
-
-				}
-
-			}
-
-			// Automatically apply missing template remotes and identities to
-			// local repositories. Existing (manually configured) remotes are
-			// left untouched; removals only happen via an explicit FixRemotes.
-			for owner_name, owner := range profile.SnapshotRepositories() {
-
-				settings_owner := profile.Settings.GetOwner(owner_name)
-
-				if settings_owner == nil {
-					continue
-				}
-
-				for repository_name, repository := range owner.SnapshotRepositories() {
-
-					effective := settings_owner.Effective(repository_name)
-
-					if effective == nil {
-						continue
-					}
-
-					for remote_name, remote := range effective.SnapshotRemotes() {
-
-						if remote == nil {
-							continue
-						}
-
-						if repository.GetRemote(remote_name) == nil {
-							repository.AddRemote(owner_name, repository_name, remote)
-						}
-
-					}
-
-					if repository.GetIdentity() == "" {
-						identity := settings_owner.EffectiveIdentity(repository_name)
-						if identity != nil {
-							repository.ApplyIdentity(identity)
-						}
 					}
 
 				}
@@ -152,90 +126,113 @@ func (profile *Profile) RefreshLocalRepositories() {
 		profile.Console.Warn("No Repositories in Folder \"" + folder + "\"")
 	}
 
+	// Ensure configured owners exist even before their folder has been created
+	// on disk. This allows discovering/cloning repositories for new owners.
+	for owner_name := range settings_owners {
+		if profile.HasRepositoryOwner(owner_name) == false {
+			profile.AddRepositoryOwner(owner_name, folder+"/"+owner_name)
+		}
+	}
+
 }
 
 func (profile *Profile) RefreshServiceRepositories() {
 
 	folder := profile.Settings.GetFolder()
 
-	stat, err := os.Stat(folder)
+	settings_owners := profile.Settings.GetOwners()
+	owner_names := make([]string, 0, len(settings_owners))
 
-	if err == nil && stat.IsDir() {
+	for owner_name := range settings_owners {
+		owner_names = append(owner_names, owner_name)
+	}
+	sort.Strings(owner_names)
 
-		profile.Console.Group("Refresh Service Repositories")
+	profile.Console.Group("Refresh Service Repositories")
 
-		info_owners, err_owners := os.ReadDir(folder)
+	for _, owner_name := range owner_names {
 
-		if err_owners == nil {
+		settings_owner := settings_owners[owner_name]
 
-			for _, info_owner := range info_owners {
+		if settings_owner == nil {
+			continue
+		}
 
-				if info_owner.IsDir() == true {
+		services_snapshot := settings_owner.SnapshotServices()
+		service_names := make([]string, 0, len(services_snapshot))
 
-					owner_name := info_owner.Name()
+		for name := range services_snapshot {
+			service_names = append(service_names, name)
+		}
+		sort.Strings(service_names)
 
-					settings_owner := profile.Settings.GetOwner(owner_name)
+		for _, service_name := range service_names {
 
-					if settings_owner != nil {
+			service := services_snapshot[service_name]
 
-						for _, service := range settings_owner.SnapshotServices() {
+			if service == nil || !service.IsValid() {
+				continue
+			}
 
-							remote_repositories := make([]*types.Repository, 0)
+			remote_repositories := make([]*types.Repository, 0)
 
-							switch service.GetType() {
-							case "forgejo":
-								remote_repositories = services_forgejo.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
-							case "github":
-								remote_repositories = services_github.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
-							case "gitlab":
-								remote_repositories = services_gitlab.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
-							case "gitea":
-								remote_repositories = services_gitea.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
-							case "gogs":
-								remote_repositories = services_gogs.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
-							}
+			switch service.GetType() {
+			case "forgejo":
+				remote_repositories = services_forgejo.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
+			case "github":
+				remote_repositories = services_github.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
+			case "gitlab":
+				remote_repositories = services_gitlab.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
+			case "gitea":
+				remote_repositories = services_gitea.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
+			case "gogs":
+				remote_repositories = services_gogs.FetchRepositories(service.GetURL(), owner_name, service.GetToken(), folder+"/"+owner_name)
+			}
 
-							if len(remote_repositories) > 0 {
+			for _, repository := range remote_repositories {
 
-								for _, repository := range remote_repositories {
+				if repository == nil {
+					continue
+				}
 
-									repository_name := repository.GetName()
+				repository_name := repository.GetName()
 
-									if profile.HasRepository(owner_name, repository_name) == false {
+				if !utils_strings.IsName(repository_name) {
+					continue
+				}
 
-										profile.Console.Log("> Init " + owner_name + "/" + repository_name)
+				if profile.HasRepository(owner_name, repository_name) == false {
 
-										owner := profile.GetRepositoryOwner(owner_name)
+					profile.Console.Log("> Init " + owner_name + "/" + repository_name)
 
-										if owner != nil {
+					owner := profile.GetRepositoryOwner(owner_name)
 
-											owner.AddRepository(repository_name)
+					if owner != nil {
 
-											repo := owner.GetRepository(repository_name)
+						owner.AddRepository(repository_name)
 
-											if repo != nil {
+						repo := owner.GetRepository(repository_name)
 
-												// Use all effective remotes as schema
-												effective := settings_owner.Effective(repository_name)
+						if repo != nil {
 
-												if effective != nil {
+							repo.SetService(true)
 
-													for _, remote := range effective.SnapshotRemotes() {
+							effective := settings_owner.Effective(repository_name)
 
-														if remote != nil {
-															repo.AddRemote(owner_name, repository_name, remote)
-														}
+							if effective != nil {
 
-													}
+								remote_names := make([]string, 0)
+								effective_remotes := effective.SnapshotRemotes()
+								for name := range effective_remotes {
+									remote_names = append(remote_names, name)
+								}
+								sort.Strings(remote_names)
 
-												}
-
-											}
-
-										}
-
+								for _, name := range remote_names {
+									remote := effective_remotes[name]
+									if remote != nil {
+										repo.AddRemote(owner_name, repository_name, remote)
 									}
-
 								}
 
 							}
@@ -250,11 +247,111 @@ func (profile *Profile) RefreshServiceRepositories() {
 
 		}
 
-		profile.Console.GroupEnd("Refresh Service Repositories")
+	}
+
+	profile.Console.GroupEnd("Refresh Service Repositories")
+
+}
+
+// UpdateRepositorySettingsStatus computes the remote/identity drift flags for a
+// repository without mutating its Git configuration.
+func (profile *Profile) UpdateRepositorySettingsStatus(settings_owner *SettingsOwner, owner_name string, repository_name string, repository *types.Repository) {
+
+	if repository == nil {
+		return
+	}
+
+	if settings_owner == nil || !repository.IsCloned() {
+		repository.SetSettingsStatus(false, false, []string{}, []string{}, []string{}, []string{})
+		return
+	}
+
+	effective := settings_owner.Effective(repository_name)
+
+	if effective == nil {
+		return
+	}
+
+	missing := make([]string, 0)
+	mismatched := make([]string, 0)
+	extra := make([]string, 0)
+
+	effective_remotes := effective.SnapshotRemotes()
+	effective_names := make([]string, 0, len(effective_remotes))
+
+	for name := range effective_remotes {
+		effective_names = append(effective_names, name)
+	}
+	sort.Strings(effective_names)
+
+	for _, name := range effective_names {
+
+		remote := effective_remotes[name]
+		if remote == nil {
+			continue
+		}
+
+		expected_url := remote.ToURL(owner_name, repository_name)
+		if expected_url == "" {
+			mismatched = append(mismatched, name)
+			continue
+		}
+
+		actual := repository.GetRemote(name)
+
+		if actual == nil {
+			missing = append(missing, name)
+		} else if actual.GetURL() != expected_url {
+			mismatched = append(mismatched, name)
+		}
+
+	}
+
+	// Explicit pin removals: owner-level remotes that are absent from the
+	// effective map but still exist on the repository.
+	owner_remotes := settings_owner.SnapshotRemotes()
+	owner_remote_names := make([]string, 0, len(owner_remotes))
+
+	for name := range owner_remotes {
+		owner_remote_names = append(owner_remote_names, name)
+	}
+	sort.Strings(owner_remote_names)
+
+	for _, name := range owner_remote_names {
+		if _, ok := effective_remotes[name]; ok {
+			continue
+		}
+		if repository.GetRemote(name) != nil {
+			extra = append(extra, name)
+		}
+	}
+
+	needs_remote_fix := len(missing) > 0 || len(mismatched) > 0 || len(extra) > 0
+
+	identity_mismatch := make([]string, 0)
+	identity := settings_owner.EffectiveIdentity(repository_name)
+
+	if identity != nil {
+
+		actual := repository.ReadIdentityConfig()
+
+		if actual.Name != identity.GetGitUserName() {
+			identity_mismatch = append(identity_mismatch, "user.name")
+		}
+		if actual.Email != identity.GetGitUserEmail() {
+			identity_mismatch = append(identity_mismatch, "user.email")
+		}
+		if actual.SSHCommand != identity.GetSSHCommand() {
+			identity_mismatch = append(identity_mismatch, "core.sshCommand")
+		}
+
+		repository.SetIdentity(identity.GetName())
 
 	} else {
-		profile.Console.Warn("No Repositories in Folder \"" + folder + "\"")
+		repository.SetIdentity("")
 	}
+
+	repository.SetSettingsStatus(needs_remote_fix, len(identity_mismatch) > 0, missing, mismatched, extra, identity_mismatch)
 
 }
 

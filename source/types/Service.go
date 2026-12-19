@@ -2,6 +2,7 @@ package types
 
 import utils_strings "git-evac/utils/strings"
 import "encoding/json"
+import "net/url"
 import "strings"
 import "sync"
 
@@ -14,75 +15,74 @@ type Service struct {
 }
 
 func NewService(name string) *Service {
-
 	var service Service
-
 	service.Name = name
-	service.URL = ""
-	service.Token = ""
-	service.Type = "git"
-
+	service.Type = ""
 	return &service
-
 }
 
 func (service *Service) MarshalJSON() ([]byte, error) {
-
 	service.mutex.RLock()
 	defer service.mutex.RUnlock()
-
 	type Alias Service
-
 	return json.Marshal((*Alias)(service))
-
 }
 
 func (service *Service) GetName() string {
-
 	var result string
-
 	service.mutex.RLock()
 	result = service.Name
 	service.mutex.RUnlock()
-
 	return result
-
 }
 
 func (service *Service) GetURL() string {
-
 	var result string
-
 	service.mutex.RLock()
 	result = service.URL
 	service.mutex.RUnlock()
-
 	return result
-
 }
 
 func (service *Service) GetType() string {
-
 	var result string
-
 	service.mutex.RLock()
 	result = service.Type
 	service.mutex.RUnlock()
-
 	return result
-
 }
 
 func (service *Service) GetToken() string {
-
 	var result string
-
 	service.mutex.RLock()
 	result = service.Token
 	service.mutex.RUnlock()
-
 	return result
+}
 
+func isValidServiceType(value string) bool {
+	switch value {
+	case "forgejo", "github", "gitlab", "gitea", "gogs":
+		return true
+	}
+	return false
+}
+
+func isValidServiceURL(value string) bool {
+	if value == "" || strings.ContainsAny(value, "\n\r\t\x00") {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return false
+	}
+	if parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return false
+	}
+	if parsed.Host == "" || parsed.Hostname() == "" {
+		return false
+	}
+	return true
 }
 
 func (service *Service) IsValid() bool {
@@ -90,103 +90,112 @@ func (service *Service) IsValid() bool {
 	service.mutex.RLock()
 	defer service.mutex.RUnlock()
 
-	if utils_strings.IsName(service.Name) {
-
-		// TODO: Valid URL Schemas
-
-		return true
-
+	if !utils_strings.IsName(strings.TrimSpace(service.Name)) {
+		return false
 	}
 
-	return false
+	if !isValidServiceURL(strings.TrimSpace(service.URL)) {
+		return false
+	}
+
+	if !isValidServiceType(strings.TrimSpace(service.Type)) {
+		return false
+	}
+
+	if strings.ContainsAny(service.Token, "\n\r\x00") || len(service.Token) > 4096 {
+		return false
+	}
+
+	return true
 
 }
 
 func (service *Service) SetURL(value string) bool {
 
-	var result bool
+	value = strings.TrimSpace(value)
+	value = strings.TrimRight(value, "/")
+
+	if !isValidServiceURL(value) {
+		return false
+	}
 
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 
-	if strings.HasPrefix(value, "https://codeberg.org") {
+	service.URL = value
 
-		service.Type = "forgejo"
-		service.URL  = "https://codeberg.org"
-		result = true
+	parsed, _ := url.Parse(value)
 
-	} else if strings.HasPrefix(value, "https://api.github.com") || strings.HasPrefix(value, "https://github.com") {
-
-		service.Type = "github"
-		service.URL  = "https://api.github.com"
-		result = true
-
-	} else if strings.HasPrefix(value, "https://gitlab.com") {
-
-		service.Type = "gitlab"
-		service.URL  = "https://gitlab.com"
-		result = true
-
-	} else {
-
-		if strings.HasPrefix(value, "https://") || strings.HasPrefix(value, "http://") {
-
-			if strings.HasSuffix(value, "/") {
-				service.URL = strings.TrimSpace(value[0:len(value) - 1])
-				result = true
-			} else {
-				service.URL = strings.TrimSpace(value)
-				result = true
-			}
-
+	if service.Type == "" || service.Type == "git" {
+		host := strings.ToLower(parsed.Hostname())
+		if host == "codeberg.org" || strings.HasSuffix(host, ".codeberg.org") {
+			service.Type = "forgejo"
+		} else if host == "github.com" || host == "api.github.com" {
+			service.Type = "github"
+		} else if host == "gitlab.com" {
+			service.Type = "gitlab"
 		}
-
 	}
 
-	return result
+	return true
 
 }
 
 func (service *Service) SetToken(value string) bool {
 
-	var result bool
+	value = strings.TrimSpace(value)
 
-	service.mutex.Lock()
-	defer service.mutex.Unlock()
-
-	if strings.TrimSpace(value) != "" {
-		service.Token = strings.TrimSpace(value)
+	if strings.ContainsAny(value, "\n\r\x00") || len(value) > 4096 {
+		return false
 	}
 
-	return result
+	service.mutex.Lock()
+	service.Token = value
+	service.mutex.Unlock()
+	return true
 
 }
 
 func (service *Service) SetType(value string) bool {
 
-	var result bool
+	value = strings.TrimSpace(value)
+
+	if !isValidServiceType(value) {
+		return false
+	}
+
+	service.mutex.Lock()
+	service.Type = value
+	service.mutex.Unlock()
+	return true
+
+}
+
+func (service *Service) Normalize() bool {
 
 	service.mutex.Lock()
 	defer service.mutex.Unlock()
 
-	switch value {
-	case "forgejo":
-		service.Type = value
-		result = true
-	case "github":
-		service.Type = value
-		result = true
-	case "gitlab":
-		service.Type = value
-		result = true
-	case "gitea":
-		service.Type = value
-		result = true
-	case "gogs":
-		service.Type = value
-		result = true
+	service.Name = strings.TrimSpace(service.Name)
+	service.URL = strings.TrimRight(strings.TrimSpace(service.URL), "/")
+	service.Type = strings.TrimSpace(service.Type)
+	service.Token = strings.TrimSpace(service.Token)
+
+	if (service.Type == "" || service.Type == "git") && service.URL != "" {
+		if parsed, err := url.Parse(service.URL); err == nil {
+			host := strings.ToLower(parsed.Hostname())
+			if host == "codeberg.org" || strings.HasSuffix(host, ".codeberg.org") {
+				service.Type = "forgejo"
+			} else if host == "github.com" || host == "api.github.com" {
+				service.Type = "github"
+			} else if host == "gitlab.com" {
+				service.Type = "gitlab"
+			}
+		}
 	}
 
-	return result
+	return utils_strings.IsName(service.Name) && isValidServiceURL(service.URL) &&
+		isValidServiceType(service.Type) && !strings.ContainsAny(service.Token, "\n\r\x00") &&
+		len(service.Token) <= 4096
 
 }

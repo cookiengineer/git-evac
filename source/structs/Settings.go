@@ -186,14 +186,43 @@ func (settings *Settings) SetOwners(value map[string]*SettingsOwner) {
 
 }
 
+func (settings *Settings) Normalize() {
+
+	if settings == nil {
+		return
+	}
+
+	settings.mutex.Lock()
+
+	if normalized, ok := utils_paths.NormalizeFolder(settings.Backup); ok {
+		settings.Backup = normalized
+	}
+	if normalized, ok := utils_paths.NormalizeFolder(settings.Folder); ok {
+		settings.Folder = normalized
+	}
+
+	owners := settings.Owners
+	settings.mutex.Unlock()
+
+	for _, owner := range owners {
+		if owner != nil {
+			owner.Normalize()
+		}
+	}
+
+}
+
 func (settings *Settings) IsValid() bool {
+
+	if settings == nil {
+		return false
+	}
 
 	settings.mutex.RLock()
 
 	backup := settings.Backup
 	folder := settings.Folder
 	port := settings.Port
-
 	owners := make(map[string]*SettingsOwner, len(settings.Owners))
 
 	for name, owner := range settings.Owners {
@@ -202,38 +231,38 @@ func (settings *Settings) IsValid() bool {
 
 	settings.mutex.RUnlock()
 
-	if backup != "" && folder != "" && port != 0 {
+	if backup == "" || folder == "" || port == 0 {
+		return false
+	}
 
-		valid_backup := false
-		valid_folder := false
-		valid_port := false
-		valid_owners := true
+	if !utils_paths.IsFolder(backup) || !utils_paths.IsFolder(folder) {
+		return false
+	}
 
-		if utils_paths.IsFolder(backup) {
-			valid_backup = true
+	if port <= 1025 || port >= 65535 {
+		return false
+	}
+
+	if backup == folder {
+		return false
+	}
+
+	for name, owner := range owners {
+
+		if !utils_strings.IsName(name) || owner == nil {
+			return false
 		}
 
-		if utils_paths.IsFolder(folder) {
-			valid_folder = true
+		if owner.Name != "" && owner.Name != name {
+			return false
 		}
 
-		if port > 1025 && port < 65535 {
-			valid_port = true
+		if !owner.IsValid() {
+			return false
 		}
-
-		for name, owner := range owners {
-
-			if utils_strings.IsName(name) && owner.IsValid() == false {
-				valid_owners = false
-				break
-			}
-
-		}
-
-		return valid_backup && valid_folder && valid_port && valid_owners
 
 	}
 
-	return false
+	return true
 
 }
