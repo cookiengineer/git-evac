@@ -8,6 +8,7 @@ import "github.com/cookiengineer/gooey/components/utils"
 import "github.com/cookiengineer/gooey/components/interfaces"
 import "github.com/cookiengineer/gooey/components/types"
 import app_components "git-evac-app/components"
+import evac_types "git-evac/types"
 import "sort"
 import "strings"
 
@@ -120,6 +121,8 @@ func (view *Repositories) Mount() bool {
 				components = append(components, layout.ToArticle(element))
 			} else if element.TagName == "TABLE" {
 				components = append(components, app_components.ToRepositoriesTable(element))
+			} else if element.TagName == "DIV" && element.GetAttribute("data-type") == "warnings" {
+				components = append(components, app_components.ToWarning(element))
 			}
 
 		}
@@ -208,6 +211,14 @@ func (view *Repositories) QuerySelectorAll(query string) []*dom.Element {
 
 	return result
 
+}
+
+func (view *Repositories) SetWarnings(warnings []evac_types.Warning) {
+	for _, component := range view.Content {
+		if warning, ok := component.(*app_components.Warning); ok == true {
+			warning.SetWarnings(warnings)
+		}
+	}
 }
 
 func (view *Repositories) Render() *dom.Element {

@@ -8,6 +8,7 @@ import "github.com/cookiengineer/gooey/components/app"
 import "github.com/cookiengineer/gooey/components/interfaces"
 import ui_components "github.com/cookiengineer/gooey/components/ui"
 import "git-evac/schemas"
+import "git-evac/types"
 import app_actions "git-evac-app/actions"
 import app_components "git-evac-app/components"
 import app_views "git-evac-app/views"
@@ -15,13 +16,14 @@ import "strconv"
 import "strings"
 
 type Repositories struct {
-	Main        *app.Main                   `json:"main"`
-	Schema      *schemas.Repositories       `json:"schema"`
-	View        *app_views.Repositories     `json:"view"`
-	Pin         *app_components.PinSettings `json:"-"`
-	PinSettings *schemas.Settings           `json:"-"`
-	PinOwner    string                      `json:"-"`
-	PinRepo     string                      `json:"-"`
+	Main                *app.Main                        `json:"main"`
+	Schema              *schemas.Repositories            `json:"schema"`
+	View                *app_views.Repositories          `json:"view"`
+	FixRemotes          *app_components.FixRemotesDialog `json:"-"`
+	FixRemotesOwner     string                           `json:"-"`
+	FixRemotesRepo      string                           `json:"-"`
+	FixRemotesBusy      bool                             `json:"-"`
+	FixRemotesRequestID uint64                           `json:"-"`
 }
 
 func NewRepositories(main *app.Main, view interfaces.View) *Repositories {
@@ -49,12 +51,12 @@ func (controller *Repositories) Enter() bool {
 
 				if ok == true {
 
-					if controller.Pin != nil {
+					if controller.FixRemotes != nil {
 
 						if action == "confirm" {
-							controller.confirmPin()
+							controller.confirmFixRemotes()
 						} else if action == "cancel" || action == "close" {
-							controller.cancelPin()
+							controller.cancelFixRemotes()
 						}
 
 					} else if action == "confirm" {
@@ -115,6 +117,15 @@ func (controller *Repositories) Enter() bool {
 
 				if ok == true {
 
+					if action == "fixremotes" {
+						controller.showDialog(table.SelectedNeedingRemoteFix())
+						return
+					}
+					if action == "fixidentity" {
+						controller.showDialog(table.SelectedNeedingIdentityFix())
+						return
+					}
+
 					selected := table.Selected()
 
 					if len(selected) > 0 {
@@ -159,12 +170,12 @@ func (controller *Repositories) Enter() bool {
 
 					if ok == true {
 
-						if action == "pin" {
+						if action == "fixremotes" {
 
 							parts := strings.SplitN(repository, "/", 2)
 
 							if len(parts) == 2 {
-								controller.showPin(parts[0], parts[1])
+								controller.showFixRemotes(parts[0], parts[1])
 							}
 
 							return
@@ -194,6 +205,8 @@ func (controller *Repositories) Enter() bool {
 				actions_commit := make([]string, 0)
 				actions_pull := make([]string, 0)
 				actions_push := make([]string, 0)
+				actions_fixremotes := make([]string, 0)
+				actions_fixidentity := make([]string, 0)
 
 				for repository, raw_action := range attributes {
 
@@ -218,6 +231,15 @@ func (controller *Repositories) Enter() bool {
 
 					}
 
+				}
+
+				remote_map := table.SelectedNeedingRemoteFix()
+				for repository := range remote_map {
+					actions_fixremotes = append(actions_fixremotes, repository)
+				}
+				identity_map := table.SelectedNeedingIdentityFix()
+				for repository := range identity_map {
+					actions_fixidentity = append(actions_fixidentity, repository)
 				}
 
 				length_all := 0
@@ -298,6 +320,27 @@ func (controller *Repositories) Enter() bool {
 
 				}
 
+				buttons_fixremotes, ok6 := components.UnwrapComponent[*ui_components.Button](controller.Main.Footer.Query("footer > button[data-action=\"fixremotes\"]"))
+				buttons_fixidentity, ok7 := components.UnwrapComponent[*ui_components.Button](controller.Main.Footer.Query("footer > button[data-action=\"fixidentity\"]"))
+
+				if ok6 == true {
+					buttons_fixremotes.SetLabel("Fix Remotes " + strconv.Itoa(len(actions_fixremotes)))
+					if len(actions_fixremotes) > 0 {
+						buttons_fixremotes.Enable()
+					} else {
+						buttons_fixremotes.Disable()
+					}
+				}
+
+				if ok7 == true {
+					buttons_fixidentity.SetLabel("Fix Identity " + strconv.Itoa(len(actions_fixidentity)))
+					if len(actions_fixidentity) > 0 {
+						buttons_fixidentity.Enable()
+					} else {
+						buttons_fixidentity.Disable()
+					}
+				}
+
 			}
 
 		}, false))
@@ -371,6 +414,7 @@ func (controller *Repositories) Update() {
 
 			controller.Schema = schema
 			controller.Main.Storage.Write("repositories", schema)
+			refreshWarnings(controller.View)
 
 			table, ok1 := components.UnwrapComponent[*app_components.RepositoriesTable](controller.View.Query("section > table[data-name=\"repositories\"]"))
 
@@ -426,6 +470,15 @@ func (controller *Repositories) Update() {
 					buttons_push.Disable()
 				}
 
+				if buttons_fixremotes, ok6 := components.UnwrapComponent[*ui_components.Button](controller.Main.Footer.Query("footer > button[data-action=\"fixremotes\"]")); ok6 == true {
+					buttons_fixremotes.SetLabel("Fix Remotes 0")
+					buttons_fixremotes.Disable()
+				}
+				if buttons_fixidentity, ok7 := components.UnwrapComponent[*ui_components.Button](controller.Main.Footer.Query("footer > button[data-action=\"fixidentity\"]")); ok7 == true {
+					buttons_fixidentity.SetLabel("Fix Identity 0")
+					buttons_fixidentity.Disable()
+				}
+
 			}
 
 		}
@@ -450,6 +503,8 @@ func (controller *Repositories) showDialog(selected map[string]string) {
 		actions_commit := make(map[string]string)
 		actions_pull := make(map[string]string)
 		actions_push := make(map[string]string)
+		actions_fixremotes := make(map[string]string)
+		actions_fixidentity := make(map[string]string)
 
 		for repository, action := range selected {
 
@@ -463,6 +518,10 @@ func (controller *Repositories) showDialog(selected map[string]string) {
 				actions_pull[repository] = "pull"
 			} else if action == "push" {
 				actions_push[repository] = "push"
+			} else if action == "fixremotes" {
+				actions_fixremotes[repository] = "fixremotes"
+			} else if action == "fixidentity" {
+				actions_fixidentity[repository] = "fixidentity"
 			}
 
 		}
@@ -517,77 +576,179 @@ func (controller *Repositories) showDialog(selected map[string]string) {
 			dialog.Enable()
 			dialog.Show()
 
+		} else if len(actions_fixremotes) > 0 {
+
+			table := app_components.NewSchedulerTable("scheduler", actions_fixremotes)
+
+			dialog.SetTitle("Fix Remotes " + strconv.Itoa(len(actions_fixremotes)) + " Repositories")
+			dialog.SetContent(interfaces.Component(&table))
+
+			dialog.Enable()
+			dialog.Show()
+
+		} else if len(actions_fixidentity) > 0 {
+
+			table := app_components.NewSchedulerTable("scheduler", actions_fixidentity)
+
+			dialog.SetTitle("Fix Identity " + strconv.Itoa(len(actions_fixidentity)) + " Repositories")
+			dialog.SetContent(interfaces.Component(&table))
+
+			dialog.Enable()
+			dialog.Show()
+
 		}
 
 	}
 
 }
 
-func (controller *Repositories) showPin(owner_name string, repository_name string) {
+func renderRemoteTemplate(template string, owner_name string, repo_name string) string {
+	rendered := strings.ReplaceAll(template, "{{owner}}", owner_name)
+	rendered = strings.ReplaceAll(rendered, "{{repo}}", repo_name)
+	return rendered
+}
+
+func (controller *Repositories) showFixRemotes(owner_name string, repository_name string) {
 
 	if controller.Main.Dialog == nil {
 		return
 	}
 
+	controller.FixRemotesRequestID += 1
+	request_id := controller.FixRemotesRequestID
+	controller.FixRemotesBusy = false
+
+	go controller.loadFixRemotesSettings(owner_name, repository_name, request_id)
+
+}
+
+func (controller *Repositories) loadFixRemotesSettings(owner_name string, repository_name string, request_id uint64) {
+
 	settings, err := app_actions.ReadSettings()
 
+	if request_id != controller.FixRemotesRequestID {
+		return
+	}
+
 	if err != nil || settings == nil || settings.Settings == nil {
+		details := "settings could not be loaded"
+		if err != nil {
+			details = err.Error()
+		}
+		refreshWarnings(controller.View, types.Warning{Kind: "fixremotes", Message: "Failed to load remote settings", Details: details})
 		return
 	}
 
 	owner := settings.Settings.GetOwner(owner_name)
 
-	if owner == nil {
+	if request_id != controller.FixRemotesRequestID {
 		return
 	}
 
-	controller.PinSettings = settings
-	controller.PinOwner = owner_name
-	controller.PinRepo = repository_name
+	if owner == nil {
+		refreshWarnings(controller.View, types.Warning{Kind: "fixremotes", Message: "Owner settings not found", Details: owner_name})
+		return
+	}
 
-	pin := app_components.NewPinSettings(owner, repository_name)
-	controller.Pin = &pin
+	owner_remotes := owner.SnapshotRemotes()
 
-	controller.Main.Dialog.SetTitle("Pin Settings: " + owner_name + "/" + repository_name)
-	controller.Main.Dialog.SetContent(interfaces.Component(controller.Pin))
+	if len(owner_remotes) == 0 {
+		refreshWarnings(controller.View, types.Warning{Kind: "fixremotes", Message: "Owner has no remotes configured", Details: owner_name})
+		return
+	}
+
+	rendered := make(map[string]string)
+
+	for name, remote := range owner_remotes {
+		if remote == nil {
+			continue
+		}
+		url := renderRemoteTemplate(remote.GetURL(), owner_name, repository_name)
+		if url != "" {
+			rendered[name] = url
+		}
+	}
+
+	if len(rendered) == 0 {
+		refreshWarnings(controller.View, types.Warning{Kind: "fixremotes", Message: "Owner has no valid remotes configured", Details: owner_name})
+		return
+	}
+
+	controller.FixRemotesOwner = owner_name
+	controller.FixRemotesRepo = repository_name
+
+	dialog_content := app_components.NewFixRemotesDialog(owner_name, repository_name, rendered)
+	controller.FixRemotes = &dialog_content
+
+	controller.Main.Dialog.SetTitle("Fix Remotes: " + owner_name + "/" + repository_name)
+	controller.Main.Dialog.SetContent(interfaces.Component(controller.FixRemotes))
 	controller.Main.Dialog.Enable()
 	controller.Main.Dialog.Show()
 
 }
 
-func (controller *Repositories) confirmPin() {
+func (controller *Repositories) confirmFixRemotes() {
 
-	if controller.Pin == nil || controller.PinSettings == nil {
-		controller.cancelPin()
+	if controller.FixRemotes == nil {
+		controller.cancelFixRemotes()
 		return
 	}
 
-	pinned := controller.Pin.GetPinned()
-
-	if controller.PinSettings.Settings != nil {
-
-		owner := controller.PinSettings.Settings.GetOwner(controller.PinOwner)
-
-		if owner != nil {
-			owner.SetRepository(pinned)
-			app_actions.SaveSettings(*controller.PinSettings)
-			app_actions.FixRemotes(controller.PinOwner, controller.PinRepo)
-			app_actions.FixIdentity(controller.PinOwner, controller.PinRepo)
-		}
-
+	if controller.FixRemotesBusy {
+		return
 	}
 
-	controller.cancelPin()
+	owner_name := controller.FixRemotesOwner
+	repo_name := controller.FixRemotesRepo
+	request_id := controller.FixRemotesRequestID
+	controller.FixRemotesBusy = true
+
+	go controller.confirmFixRemotesAsync(owner_name, repo_name, request_id)
+
+}
+
+func (controller *Repositories) confirmFixRemotesAsync(owner_name string, repo_name string, request_id uint64) {
+
+	if owner_name == "" || repo_name == "" {
+		if request_id == controller.FixRemotesRequestID {
+			controller.FixRemotesBusy = false
+			controller.cancelFixRemotes()
+		}
+		return
+	}
+
+	response, err := app_actions.FixRemotes(owner_name, repo_name)
+
+	if request_id != controller.FixRemotesRequestID {
+		return
+	}
+
+	controller.FixRemotesBusy = false
+
+	if err != nil {
+		refreshWarnings(controller.View, types.Warning{Kind: "fixremotes", Message: "Failed to apply remotes", Details: err.Error()})
+		controller.cancelFixRemotes()
+		return
+	}
+
+	extra := make([]types.Warning, 0)
+	if response != nil {
+		extra = append(extra, response.Warnings...)
+	}
+
+	refreshWarnings(controller.View, extra...)
+	controller.cancelFixRemotes()
 	location.GetLocation().Reload()
 
 }
 
-func (controller *Repositories) cancelPin() {
+func (controller *Repositories) cancelFixRemotes() {
 
-	controller.Pin = nil
-	controller.PinSettings = nil
-	controller.PinOwner = ""
-	controller.PinRepo = ""
+	controller.FixRemotesRequestID += 1
+	controller.FixRemotesBusy = false
+	controller.FixRemotes = nil
+	controller.FixRemotesOwner = ""
+	controller.FixRemotesRepo = ""
 
 	if controller.Main.Dialog != nil {
 		controller.Main.Dialog.Disable()

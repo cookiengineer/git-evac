@@ -20,6 +20,7 @@ type Settings struct {
 	Main   *app.Main           `json:"main"`
 	View   *app_views.Settings `json:"view"`
 	Schema *schemas.Settings   `json:"schema"`
+	saving bool                `json:"-"`
 }
 
 func NewSettings(main *app.Main, view interfaces.View) *Settings {
@@ -64,7 +65,7 @@ func (controller *Settings) Enter() bool {
 				if ok == true {
 
 					if action == "save" {
-						controller.save()
+						controller.requestSave()
 					} else if action == "cancel" {
 						location.GetLocation().Reload()
 					} else if action == "add-owner" {
@@ -104,6 +105,8 @@ func (controller *Settings) Enter() bool {
 	}
 
 	if controller.View.Element != nil {
+
+		controller.View.Element.AddEventListener(dom.EventType("input"), dom.ToEventListener(controller.handleSettingsInput))
 
 		controller.View.Element.AddEventListener("click", dom.ToEventListener(func(event *dom.Event) {
 
@@ -161,6 +164,7 @@ func (controller *Settings) Leave() bool {
 
 	if controller.View.Element != nil {
 		controller.View.Element.RemoveEventListener("click", nil)
+		controller.View.Element.RemoveEventListener(dom.EventType("input"), nil)
 	}
 
 	return true
@@ -182,7 +186,10 @@ func (controller *Settings) Update() {
 			controller.Schema = schema
 			controller.Main.Storage.Write("settings", schema)
 			controller.View.SetSchema(schema)
-			controller.setButtons(true)
+			if !controller.saving {
+				controller.setButtons(true)
+			}
+			refreshWarnings(controller.View)
 
 		}
 
@@ -204,7 +211,27 @@ func (controller *Settings) readInto() {
 
 }
 
+func (controller *Settings) requestSave() {
+
+	if controller.saving || controller.Schema == nil {
+		return
+	}
+
+	controller.saving = true
+	controller.setButtons(false)
+
+	// Never block the DOM event callback on a WASM fetch; hand the request
+	// over to a goroutine so the JS event loop can process the promise.
+	go controller.save()
+
+}
+
 func (controller *Settings) save() {
+
+	defer func() {
+		controller.saving = false
+		controller.setButtons(true)
+	}()
 
 	if controller.Schema == nil {
 		return
@@ -214,13 +241,14 @@ func (controller *Settings) save() {
 
 	schema, err := app_actions.SaveSettings(*controller.Schema)
 
-	if err == nil && schema != nil {
+	if err == nil && schema != nil && schema.Settings != nil {
 		controller.Schema = schema
 		controller.Main.Storage.Write("settings", schema)
 		controller.View.SetSchema(schema)
+		refreshWarnings(controller.View)
+	} else if err != nil {
+		refreshWarnings(controller.View, types.Warning{Kind: "settings", Message: "Failed to save settings", Details: err.Error()})
 	}
-
-	controller.setButtons(true)
 
 }
 
@@ -251,13 +279,121 @@ func (controller *Settings) setButtons(enabled bool) {
 
 }
 
+func remoteTemplateSuggestion(name string) string {
+
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "github":
+		return "git@github.com:{{owner}}/{{repo}}"
+	case "gitlab":
+		return "git@gitlab.com:{{owner}}/{{repo}}"
+	}
+
+	return ""
+
+}
+
+func (controller *Settings) handleSettingsInput(event *dom.Event) {
+
+	if event == nil || event.Target == nil {
+		return
+	}
+
+	target := event.Target
+	field := target.GetAttribute("data-field")
+
+	if field == "url" {
+		// Manual edits disable automatic provider template replacement.
+		target.RemoveAttribute("data-autofilled")
+		target.RemoveAttribute("data-autofill-value")
+		return
+	}
+
+	if field != "name" {
+		return
+	}
+
+	name := ""
+
+	if target.Value != nil {
+		value := target.Value.Get("value")
+		if !value.IsNull() && !value.IsUndefined() {
+			name = strings.TrimSpace(value.String())
+		}
+	}
+
+	fieldset := target.QueryParent("fieldset")
+
+	if fieldset == nil {
+		return
+	}
+
+	if legend_name := fieldset.QuerySelector("legend [data-field=\"legend-name\"]"); legend_name != nil {
+		legend_name.SetTextContent(name)
+	}
+
+	if fieldset.GetAttribute("data-type") != "remote" {
+		return
+	}
+
+	url_input := fieldset.QuerySelector("input[data-field=\"url\"]")
+
+	if url_input == nil || url_input.Value == nil {
+		return
+	}
+
+	current_value := ""
+
+	if value := url_input.Value.Get("value"); !value.IsNull() && !value.IsUndefined() {
+		current_value = strings.TrimSpace(value.String())
+	}
+
+	autofilled := url_input.GetAttribute("data-autofilled") == "true"
+	previous_autofill := url_input.GetAttribute("data-autofill-value")
+	suggestion := remoteTemplateSuggestion(name)
+
+	if current_value == "" || (autofilled && current_value == previous_autofill) {
+
+		if suggestion != "" {
+			url_input.Value.Set("value", suggestion)
+			url_input.SetAttribute("data-autofilled", "true")
+			url_input.SetAttribute("data-autofill-value", suggestion)
+		} else if autofilled {
+			url_input.Value.Set("value", "")
+			url_input.RemoveAttribute("data-autofilled")
+			url_input.RemoveAttribute("data-autofill-value")
+		}
+
+	}
+
+}
+
+func (controller *Settings) ownerNameInput() *dom.Element {
+
+	dialog := dom.GetDocument().QuerySelector("dialog[open]")
+	if dialog == nil {
+		dialog = dom.GetDocument().QuerySelector("dialog")
+	}
+
+	if dialog != nil {
+		if input := dialog.QuerySelector("#organization-name"); input != nil {
+			return input
+		}
+		if input := dialog.QuerySelector("input[type=\"text\"]"); input != nil {
+			return input
+		}
+	}
+
+	return dom.GetDocument().QuerySelector("#organization-name")
+
+}
+
 func (controller *Settings) showOwnerDialog() {
 
 	if controller.Main.Dialog == nil {
 		return
 	}
 
-	name_input := dom.GetDocument().QuerySelector("#organization-name")
+	name_input := controller.ownerNameInput()
 
 	if name_input != nil && name_input.Value != nil {
 		name_input.Value.Set("value", "")
@@ -284,7 +420,7 @@ func (controller *Settings) confirmOwnerDialog() {
 		return
 	}
 
-	name_input := dom.GetDocument().QuerySelector("#organization-name")
+	name_input := controller.ownerNameInput()
 
 	name := ""
 
@@ -295,18 +431,19 @@ func (controller *Settings) confirmOwnerDialog() {
 		}
 	}
 
-	if name != "" {
+	if name == "" {
+		go refreshWarnings(controller.View, types.Warning{Kind: "settings", Message: "Owner name must not be empty"})
+		return
+	}
 
-		controller.readInto()
+	controller.readInto()
 
-		owners := controller.Schema.Settings.GetOwners()
+	owners := controller.Schema.Settings.GetOwners()
 
-		if _, ok := owners[name]; ok == false {
-			owners[name] = structs.NewSettingsOwner(name)
-			controller.Schema.Settings.SetOwners(owners)
-			controller.View.SetSchema(controller.Schema)
-		}
-
+	if _, ok := owners[name]; ok == false {
+		owners[name] = structs.NewSettingsOwner(name)
+		controller.Schema.Settings.SetOwners(owners)
+		controller.View.SetSchema(controller.Schema)
 	}
 
 	controller.hideOwnerDialog()
@@ -458,11 +595,18 @@ func (controller *Settings) removeEntry(target *dom.Element, kind string) {
 
 	name := fieldset.GetAttribute("data-name")
 
+	controller.readInto()
+
+	if name_input := fieldset.QuerySelector("input[data-field=\"name\"]"); name_input != nil && name_input.Value != nil {
+		value := name_input.Value.Get("value")
+		if !value.IsNull() && !value.IsUndefined() && strings.TrimSpace(value.String()) != "" {
+			name = strings.TrimSpace(value.String())
+		}
+	}
+
 	if name == "" {
 		return
 	}
-
-	controller.readInto()
 
 	owner := controller.Schema.Settings.GetOwner(owner_name)
 

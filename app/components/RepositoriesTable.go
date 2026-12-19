@@ -157,7 +157,7 @@ func (table *RepositoriesTable) Mount() bool {
 					table.Render()
 					table.Component.FireEventListeners("select", table.Selected())
 
-				} else if action == "fix" || action == "commit" || action == "pull" || action == "push" || action == "pin" {
+				} else if action == "fix" || action == "commit" || action == "pull" || action == "push" || action == "clone" || action == "fixremotes" || action == "fixidentity" {
 
 					tr := event.Target.QueryParent("tr")
 					id := tr.GetAttribute("data-id")
@@ -278,11 +278,11 @@ func (table *RepositoriesTable) Render() *dom.Element {
 						remotes := make([]string, 0)
 
 						for _, branch_name := range repository.Branches {
-							branches = append(branches, "<label>"+branch_name+"</label>")
+							branches = append(branches, "<label>"+escapeHTML(branch_name)+"</label>")
 						}
 
 						for remote_name, _ := range repository.Remotes {
-							remotes = append(remotes, "<label>"+remote_name+"</label>")
+							remotes = append(remotes, "<label>"+escapeHTML(remote_name)+"</label>")
 						}
 
 						if repository.NeedsClone() {
@@ -297,7 +297,12 @@ func (table *RepositoriesTable) Render() *dom.Element {
 								actions = append(actions, "<button data-action=\"push\">Push</button>")
 							}
 
-							actions = append(actions, "<button data-action=\"pin\">Pin</button>")
+							if repository.CanFixRemotes {
+								actions = append(actions, "<button data-action=\"fixremotes\">Fix Remotes</button>")
+							}
+							if repository.NeedsIdentityFix {
+								actions = append(actions, "<button data-action=\"fixidentity\">Fix Identity</button>")
+							}
 						}
 
 						sort.Strings(actions)
@@ -319,7 +324,7 @@ func (table *RepositoriesTable) Render() *dom.Element {
 							html += "<td><input type=\"checkbox\" data-action=\"select\"/></td>"
 						}
 
-						html += "<td><label>" + id + "</label></td>"
+						html += "<td><label>" + escapeHTML(id) + "</label></td>"
 						html += "<td>" + strings.Join(remotes, " ") + "</td>"
 						html += "<td>" + strings.Join(branches, " ") + "</td>"
 						html += "<td>" + strings.Join(actions, " ") + "</td>"
@@ -429,6 +434,58 @@ func (table *RepositoriesTable) Selected() map[string]any {
 
 }
 
+func (table *RepositoriesTable) SelectedNeedingRemoteFix() map[string]string {
+
+	result := make(map[string]string)
+
+	if table.Schema != nil {
+		for id, is_selected := range table.selected {
+			if is_selected != true {
+				continue
+			}
+			slash := strings.Index(id, "/")
+			if slash <= 0 {
+				continue
+			}
+			owner := id[0:slash]
+			repository_name := id[slash+1:]
+			if owner_schema, ok := table.Schema.Owners[owner]; ok && owner_schema != nil {
+				if repository, ok := owner_schema.Repositories[repository_name]; ok && repository != nil && repository.NeedsRemoteFix {
+					result[id] = "fixremotes"
+				}
+			}
+		}
+	}
+
+	return result
+}
+
+func (table *RepositoriesTable) SelectedNeedingIdentityFix() map[string]string {
+
+	result := make(map[string]string)
+
+	if table.Schema != nil {
+		for id, is_selected := range table.selected {
+			if is_selected != true {
+				continue
+			}
+			slash := strings.Index(id, "/")
+			if slash <= 0 {
+				continue
+			}
+			owner := id[0:slash]
+			repository_name := id[slash+1:]
+			if owner_schema, ok := table.Schema.Owners[owner]; ok && owner_schema != nil {
+				if repository, ok := owner_schema.Repositories[repository_name]; ok && repository != nil && repository.NeedsIdentityFix {
+					result[id] = "fixidentity"
+				}
+			}
+		}
+	}
+
+	return result
+}
+
 func (table *RepositoriesTable) SetSchema(schema *schemas.Repositories) bool {
 
 	if schema != nil && len(schema.Owners) > 0 {
@@ -500,11 +557,11 @@ func (table *RepositoriesTable) String() string {
 				remotes := make([]string, 0)
 
 				for _, branch_name := range repository.Branches {
-					branches = append(branches, "<label>"+branch_name+"</label>")
+					branches = append(branches, "<label>"+escapeHTML(branch_name)+"</label>")
 				}
 
 				for remote_name, _ := range repository.Remotes {
-					remotes = append(remotes, "<label>"+remote_name+"</label>")
+					remotes = append(remotes, "<label>"+escapeHTML(remote_name)+"</label>")
 				}
 
 				if repository.NeedsClone() {
@@ -518,11 +575,18 @@ func (table *RepositoriesTable) String() string {
 					actions = append(actions, "<button data-action=\"push\">Push</button>")
 				}
 
+				if !repository.NeedsClone() && repository.CanFixRemotes {
+					actions = append(actions, "<button data-action=\"fixremotes\">Fix Remotes</button>")
+				}
+				if repository.NeedsIdentityFix {
+					actions = append(actions, "<button data-action=\"fixidentity\">Fix Identity</button>")
+				}
+
 				sort.Strings(actions)
 				sort.Strings(branches)
 				sort.Strings(remotes)
 
-				html += "<tr data-id=\"" + id + "\""
+				html += "<tr data-id=\"" + escapeHTML(id) + "\""
 
 				if table.selected[id] == true {
 					html += " data-select=\"true\""
@@ -536,7 +600,7 @@ func (table *RepositoriesTable) String() string {
 					html += "<td><input type=\"checkbox\" data-action=\"select\"/></td>"
 				}
 
-				html += "<td>" + id + "</td>"
+				html += "<td>" + escapeHTML(id) + "</td>"
 				html += "<td>" + strings.Join(remotes, " ") + "</td>"
 				html += "<td>" + strings.Join(branches, " ") + "</td>"
 				html += "<td>" + strings.Join(actions, " ") + "</td>"

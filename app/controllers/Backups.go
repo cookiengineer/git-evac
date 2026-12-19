@@ -313,6 +313,7 @@ func (controller *Backups) Update() {
 
 			controller.Main.Storage.Write("backups", schema_backups)
 			controller.Main.Storage.Write("repositories", schema_repositories)
+			refreshWarnings(controller.View)
 
 			table, ok1 := components.UnwrapComponent[*app_components.BackupsTable](controller.View.Query("section > table[data-name=\"backups\"]"))
 

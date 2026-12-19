@@ -231,7 +231,7 @@ func buildOwnerHeader(name string) *dom.Element {
 	header.SetAttribute("data-type", "organization")
 
 	text := document.CreateElement("span")
-	text.SetInnerHTML(name)
+	text.SetInnerHTML(escapeHTML(name))
 	header.Append(text)
 
 	button := document.CreateElement("button")
@@ -272,7 +272,10 @@ func buildIdentitiesSection(owner *structs.SettingsOwner) *dom.Element {
 		fieldset.SetAttribute("data-name", name)
 
 		legend := document.CreateElement("legend")
-		legend.SetInnerHTML(name)
+		legend_name := document.CreateElement("span")
+		legend_name.SetAttribute("data-field", "legend-name")
+		legend_name.SetInnerHTML(escapeHTML(name))
+		legend.Append(legend_name)
 		legend.Append(buildRemoveButton("remove-identity"))
 		fieldset.Append(legend)
 
@@ -317,7 +320,10 @@ func buildRemotesSection(owner *structs.SettingsOwner) *dom.Element {
 		fieldset.SetAttribute("data-name", name)
 
 		legend := document.CreateElement("legend")
-		legend.SetInnerHTML(name)
+		legend_name := document.CreateElement("span")
+		legend_name.SetAttribute("data-field", "legend-name")
+		legend_name.SetInnerHTML(escapeHTML(name))
+		legend.Append(legend_name)
 		legend.Append(buildRemoveButton("remove-remote"))
 		fieldset.Append(legend)
 
@@ -360,7 +366,10 @@ func buildServicesSection(owner *structs.SettingsOwner) *dom.Element {
 		fieldset.SetAttribute("data-name", name)
 
 		legend := document.CreateElement("legend")
-		legend.SetInnerHTML(name)
+		legend_name := document.CreateElement("span")
+		legend_name.SetAttribute("data-field", "legend-name")
+		legend_name.SetInnerHTML(escapeHTML(name))
+		legend.Append(legend_name)
 		legend.Append(buildRemoveButton("remove-service"))
 		fieldset.Append(legend)
 

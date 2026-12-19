@@ -7,6 +7,7 @@ import "github.com/cookiengineer/gooey/components/utils"
 import "github.com/cookiengineer/gooey/components/interfaces"
 import "github.com/cookiengineer/gooey/components/types"
 import app_components "git-evac-app/components"
+import evac_types "git-evac/types"
 import "git-evac/schemas"
 import "git-evac/structs"
 import "sort"
@@ -135,6 +136,8 @@ func (view *Settings) Mount() bool {
 					components = append(components, app_components.ToOwnerArticle(element))
 				}
 
+			} else if element.TagName == "DIV" && element.GetAttribute("data-type") == "warnings" {
+				components = append(components, app_components.ToWarning(element))
 			}
 
 		}
@@ -225,6 +228,14 @@ func (view *Settings) QuerySelectorAll(query string) []*dom.Element {
 
 }
 
+func (view *Settings) SetWarnings(warnings []evac_types.Warning) {
+	for _, component := range view.Content {
+		if warning, ok := component.(*app_components.Warning); ok == true {
+			warning.SetWarnings(warnings)
+		}
+	}
+}
+
 func (view *Settings) Render() *dom.Element {
 
 	if view.Element != nil {
@@ -270,12 +281,15 @@ func (view *Settings) SetSchema(schema *schemas.Settings) {
 	content := make([]interfaces.Component, 0)
 
 	var settings_article *app_components.SettingsArticle = nil
+	var warning_article *app_components.Warning = nil
 
 	for _, component := range view.Content {
 
 		if article, ok := component.(*app_components.SettingsArticle); ok == true {
 			settings_article = article
-			break
+		}
+		if warning, ok := component.(*app_components.Warning); ok == true {
+			warning_article = warning
 		}
 
 	}
@@ -293,6 +307,10 @@ func (view *Settings) SetSchema(schema *schemas.Settings) {
 
 		}
 
+	}
+
+	if warning_article != nil {
+		content = append(content, warning_article)
 	}
 
 	if settings_article != nil {

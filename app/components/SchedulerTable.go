@@ -7,6 +7,7 @@ import "github.com/cookiengineer/gooey/components"
 import "github.com/cookiengineer/gooey/components/utils"
 import "github.com/cookiengineer/gooey/components/interfaces"
 import "git-evac-app/structs"
+import "git-evac/types"
 import "sort"
 import "strings"
 import "time"
@@ -23,6 +24,7 @@ type SchedulerTable struct {
 	Component *components.Component `json:"component"`
 	Scheduler *structs.Scheduler    `json:"scheduler"`
 	progress  map[string]*scheduler_progress
+	warnings  []types.Warning
 	scheduler interfaces.Scheduler
 }
 
@@ -162,6 +164,8 @@ func (table *SchedulerTable) Render() *dom.Element {
 					"commit",
 					"pull",
 					"push",
+					"fixremotes",
+					"fixidentity",
 				} {
 
 					filtered := make([]string, 0)
@@ -182,7 +186,7 @@ func (table *SchedulerTable) Render() *dom.Element {
 						tr.SetAttribute("data-id", repository)
 
 						html := ""
-						html += "<td>" + repository + "</td>"
+						html += "<td>" + escapeHTML(repository) + "</td>"
 						html += "<td>" + action + "</td>"
 
 						progress, ok := table.progress[repository]
@@ -221,6 +225,20 @@ func (table *SchedulerTable) Render() *dom.Element {
 
 		}
 
+		if len(table.warnings) > 0 {
+			tfoot := table.Component.Element.QuerySelector("tfoot")
+			if tfoot == nil {
+				tfoot = document.CreateElement("tfoot")
+				table.Component.Element.Append(tfoot)
+			}
+			tr := document.CreateElement("tr")
+			td := document.CreateElement("td")
+			td.SetAttribute("colspan", "3")
+			td.SetInnerHTML(RenderWarningsList(table.warnings))
+			tr.Append(td)
+			tfoot.ReplaceChildren([]*dom.Element{tr})
+		}
+
 	}
 
 	return table.Component.Element
@@ -232,6 +250,7 @@ func (table *SchedulerTable) Reset() {
 	table.Schema = make(map[string]string)
 	table.Scheduler.Reset()
 	table.progress = make(map[string]*scheduler_progress)
+	table.warnings = make([]types.Warning, 0)
 
 	table.Render()
 
@@ -334,6 +353,10 @@ func (table *SchedulerTable) Start() {
 				progress.Finished = true
 			}
 
+			if len(action.Response.Warnings) > 0 {
+				table.warnings = append(table.warnings, action.Response.Warnings...)
+			}
+
 		}
 
 		table.Render()
@@ -396,6 +419,8 @@ func (table *SchedulerTable) String() string {
 			"commit",
 			"pull",
 			"push",
+			"fixremotes",
+			"fixidentity",
 		} {
 
 			filtered := make([]string, 0)
@@ -412,8 +437,8 @@ func (table *SchedulerTable) String() string {
 
 			for _, repository := range filtered {
 
-				html += "<tr data-id=\"" + repository + "\">"
-				html += "<td>" + repository + "</td>"
+				html += "<tr data-id=\"" + escapeHTML(repository) + "\">"
+				html += "<td>" + escapeHTML(repository) + "</td>"
 				html += "<td>" + action + "</td>"
 
 				progress, ok := table.progress[repository]
@@ -443,6 +468,11 @@ func (table *SchedulerTable) String() string {
 	}
 
 	html += "</tbody>"
+
+	if len(table.warnings) > 0 {
+		html += "<tfoot><tr><td colspan=\"3\">" + RenderWarningsList(table.warnings) + "</td></tr></tfoot>"
+	}
+
 	html += "</table>"
 
 	return html

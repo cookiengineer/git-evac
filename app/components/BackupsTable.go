@@ -337,8 +337,8 @@ func (table *BackupsTable) Render() *dom.Element {
 
 						if repository != nil && backup != nil {
 
-							html += "<td><label>" + id + "</label></td>"
-							html += "<td><label data-type=\"file\" data-path=\"" + backup.File + "\">" + id + ".tar.gz</label></td>"
+							html += "<td><label>" + escapeHTML(id) + "</label></td>"
+							html += "<td><label data-type=\"file\" data-path=\"" + escapeHTML(backup.File) + "\">" + escapeHTML(id) + ".tar.gz</label></td>"
 							html += "<td><label>" + formatTime(backup.Time) + "</label></td>"
 							html += "<td><label>" + formatSize(backup.Size) + "</label></td>"
 							html += "<td>" + strings.Join([]string{
@@ -348,7 +348,7 @@ func (table *BackupsTable) Render() *dom.Element {
 
 						} else if repository != nil && backup == nil {
 
-							html += "<td><label>" + id + "</label></td>"
+							html += "<td><label>" + escapeHTML(id) + "</label></td>"
 							html += "<td></td>"
 							html += "<td></td>"
 							html += "<td></td>"
@@ -357,7 +357,7 @@ func (table *BackupsTable) Render() *dom.Element {
 						} else if repository == nil && backup != nil {
 
 							html += "<td></td>"
-							html += "<td><label data-type=\"file\" data-path=\"" + backup.File + "\">" + id + ".tar.gz</label></td>"
+							html += "<td><label data-type=\"file\" data-path=\"" + escapeHTML(backup.File) + "\">" + escapeHTML(id) + ".tar.gz</label></td>"
 							html += "<td><label>" + formatTime(backup.Time) + "</label></td>"
 							html += "<td><label>" + formatSize(backup.Size) + "</label></td>"
 							html += "<td><button data-action=\"restore\">Restore</button></td>"
@@ -582,7 +582,7 @@ func (table *BackupsTable) String() string {
 					repository = repository_owner.GetRepository(repository_name)
 				}
 
-				html += "<tr data-id=\"" + id + "\""
+				html += "<tr data-id=\"" + escapeHTML(id) + "\""
 
 				if table.selected[id] == true {
 					html += " data-select=\"true\""
@@ -598,8 +598,8 @@ func (table *BackupsTable) String() string {
 
 				if repository != nil && backup != nil {
 
-					html += "<td><label>" + id + "</label></td>"
-					html += "<td><label data-type=\"file\" data-path=\"" + backup.File + "\">" + id + ".tar.gz</label></td>"
+					html += "<td><label>" + escapeHTML(id) + "</label></td>"
+					html += "<td><label data-type=\"file\" data-path=\"" + escapeHTML(backup.File) + "\">" + escapeHTML(id) + ".tar.gz</label></td>"
 					html += "<td><label>" + formatTime(backup.Time) + "</label></td>"
 					html += "<td><label>" + formatSize(backup.Size) + "</label></td>"
 					html += "<td>" + strings.Join([]string{
@@ -609,7 +609,7 @@ func (table *BackupsTable) String() string {
 
 				} else if repository != nil && backup == nil {
 
-					html += "<td><label>" + id + "</label></td>"
+					html += "<td><label>" + escapeHTML(id) + "</label></td>"
 					html += "<td></td>"
 					html += "<td></td>"
 					html += "<td></td>"
@@ -618,7 +618,7 @@ func (table *BackupsTable) String() string {
 				} else if repository == nil && backup != nil {
 
 					html += "<td></td>"
-					html += "<td><label data-type=\"file\" data-path=\"" + backup.File + "\">" + id + ".tar.gz</label></td>"
+					html += "<td><label data-type=\"file\" data-path=\"" + escapeHTML(backup.File) + "\">" + escapeHTML(id) + ".tar.gz</label></td>"
 					html += "<td><label>" + formatTime(backup.Time) + "</label></td>"
 					html += "<td><label>" + formatSize(backup.Size) + "</label></td>"
 					html += "<td><button data-action=\"restore\">Restore</button></td>"

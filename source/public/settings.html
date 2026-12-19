@@ -37,6 +37,7 @@
 		</header>
 		<main data-view="settings">
 			<section data-name="settings" data-label="Settings" data-path="/settings.html" data-state="active">
+				<div id="warnings" data-type="warnings"></div>
 				<article data-type="settings">
 					<h3 data-type="settings">Settings</h3>
 					<fieldset>
@@ -115,7 +116,7 @@
 							</div>
 							<div>
 								<label for="services-origin-token" data-type="token">Token</label>
-								<input id="services-origin-token" type="text" value="e706f48f75981ac34efc5ff01f8c2ff2a35ddcd9"/>
+								<input id="services-origin-token" type="text" value="" placeholder="API token"/>
 							</div>
 							<div>
 								<label for="services-origin-type" data-type="type">Type</label>
@@ -141,8 +142,8 @@
 				<article>
 					<button data-action="close"></button>
 					<h3>Create Organization Settings</h3>
-					<fieldset>
-						<div>
+					<fieldset data-name="organization">
+						<div data-name="name">
 							<label for="organization-name" data-type="name">Name</label>
 							<input id="organization-name" type="text" placeholder="stark-industries"/>
 						</div>

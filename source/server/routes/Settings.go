@@ -5,9 +5,9 @@ import (
 	"io"
 	"net/http"
 
-	"git-evac/config"
 	"git-evac/schemas"
 	"git-evac/structs"
+	"git-evac/utils/config"
 )
 
 func Settings(profile *structs.Profile, request *http.Request, response http.ResponseWriter) {

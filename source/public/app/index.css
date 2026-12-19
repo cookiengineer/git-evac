@@ -4,6 +4,7 @@
 @import url("./components/SchedulerTable.css");
 @import url("./components/SettingsArticle.css");
 @import url("./components/OwnerArticle.css");
+@import url("./components/Warning.css");
 
 @import url("./views/Backups.css");
 @import url("./views/Repositories.css");

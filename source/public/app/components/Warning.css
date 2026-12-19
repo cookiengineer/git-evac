@@ -1,0 +1,39 @@
+div[data-type="warnings"] {
+	display: block;
+	width: 66%;
+	margin: 0px auto 16px auto;
+	padding: 12px 16px;
+	border: 1px solid #d9a441;
+	border-radius: 8px;
+	background: rgba(217, 164, 65, 0.12);
+}
+
+div[data-type="warnings"][data-count="0"] {
+	display: none;
+}
+
+div[data-type="warnings"] h3 {
+	margin: 0px 0px 8px 0px;
+	font-size: 18px;
+}
+
+div[data-type="warnings"] article.warning {
+	margin: 8px 0px;
+	padding: 8px 10px;
+	border-left: 4px solid #d9a441;
+	background: rgba(0, 0, 0, 0.15);
+}
+
+div[data-type="warnings"] .warning-source {
+	margin-top: 4px;
+	font-family: "vera-mono", monospace;
+	font-size: 12px;
+	opacity: 0.8;
+}
+
+div[data-type="warnings"] .warning-details {
+	margin: 6px 0px 0px 0px;
+	white-space: pre-wrap;
+	font-family: "vera-mono", monospace;
+	font-size: 12px;
+}
