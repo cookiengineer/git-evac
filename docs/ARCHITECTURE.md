@@ -24,6 +24,20 @@ Read-only refresh/status operations never modify Git configuration. Remote and i
 are applied explicitly through `FixRemotes` and `FixIdentity` actions, which can be batch-selected
 from the Repositories view and confirmed in a dialog.
 
+## CLI Actions
+
+The `git-evac` binary dispatches `serve`, `backup`, and `restore` through the
+[cli package](/source/cli). `serve` is the default when no action is given and
+moves the server/WebView startup out of `main.go` into
+[cli.Serve](/source/cli/Serve.go). `backup` and `restore` run headlessly and call
+the same [actions](/source/actions) as the HTTP routes.
+
+Backups are named `<repo>.tar.gz` for clean repositories and
+`<repo>@<hostname>.tar.gz` for repositories where `NeedsCommit()` or
+`NeedsFix()` is true. Rotation keeps a `.bak` file for each variant. Restore
+resolves `<repo>.tar.gz` first and otherwise selects the newest hostname-tagged
+archive; batch CLI restore resolves the newest archive per logical repository.
+
 ## API Routes and Schemas
 
 Idempotency and Management of State is pretty important to prevent data loss. All methods use the

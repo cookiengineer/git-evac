@@ -25,7 +25,9 @@ tool.
 - All remotes must use the same branch names.
 - `origin` remote must be the source of truth for merge conflicts. [3]
 - Folder structure is `~/Software/{{owner}}/{{repo}}/.git`.
-- Backup structure is `~/Backup/{{owner}}/{{repo}}.tar.gz`.
+- Backup structure is `~/Backup/{{owner}}/{{repo}}.tar.gz` for clean repositories
+  and `~/Backup/{{owner}}/{{repo}}@{{hostname}}.tar.gz` for repositories with local
+  changes or a fix state.
 
 [1] If one of the selected repositories requires a fix for a detached HEAD because
 of a merge conflict, you have to do that action first. If you have an uncommited
@@ -70,13 +72,18 @@ queued manner once confirmed in a preceding overview dialog.
   failed remote rejected the push.
 
 - The [Backup](/source/actions/Backup.go) action atomically creates
-  `~/Backup/{{owner}}/{{repo}}.tar.gz`. The previous archive is rotated to
-  `~/Backup/{{owner}}/{{repo}}.tar.gz.bak` so the latest backup and the
-  second-to-last backup are kept.
+  `~/Backup/{{owner}}/{{repo}}.tar.gz` for clean repositories, or
+  `~/Backup/{{owner}}/{{repo}}@{{hostname}}.tar.gz` when the repository has local
+  changes or needs a fix (detached HEAD or merge conflict). The previous archive
+  of the same name is rotated to `.tar.gz.bak` so the latest backup and the
+  second-to-last backup are kept. Clean and hostname-tagged archives rotate
+  independently.
 
 - The [Restore](/source/actions/Restore.go) action imports a repository from a backup folder's compressed
-  file into the `~/Software/<organization or user>/<repository>` repository. If that repository already exists,
-  it is renamed to `<repository>.bak` (or a timestamped `.bak-*` folder if `.bak` already exists) to prevent loss of
+  file into the `~/Software/<organization or user>/<repository>` repository. It prefers
+  `<repository>.tar.gz` and falls back to the newest `<repository>@<hostname>.tar.gz`
+  archive. If that repository already exists, it is renamed to `<repository>.bak`
+  (or a timestamped `.bak-*` folder if `.bak` already exists) to prevent loss of
   changes. Archives are validated before extraction and failures leave the live repository untouched.
 
 
@@ -125,6 +132,34 @@ so that I can write all App related code in Go, too.
 
 - The [ARCHITECTURE.md](/docs/ARCHITECTURE.md) documents the structure of the App and its locally exposed Web APIs.
 - The [TODO.md](/docs/TODO.md) documents what is planned as features and not implemented yet.
+
+
+## Command Line
+
+The `git-evac` binary supports explicit actions. Running it without arguments still
+starts the server and WebView (`serve`).
+
+```bash
+# Start the local server and WebView
+./build/linux/git-evac_linux_amd64 serve
+
+# Back up every repository of one or more owner folders
+./build/linux/git-evac_linux_amd64 backup ~/Software/cookiengineer
+./build/linux/git-evac_linux_amd64 backup ~/Software/cookiengineer ~/Software/example
+
+# Restore every repository from an owner backup folder
+./build/linux/git-evac_linux_amd64 restore ~/Backup/cookiengineer
+
+# Restore one specific archive (clean or hostname-tagged)
+./build/linux/git-evac_linux_amd64 restore ~/Backup/cookiengineer/gotranscribe@hydraone.tar.gz
+```
+
+`--config=<file>` is accepted before or after the action and defaults to
+`~/.config/git-evac/git-evac.json`. Owner arguments may be paths or bare owner
+names below the configured `Software` folder. For batch restore, if both a clean
+and hostname-tagged archive exist for a repository, the newest archive by
+modification time is restored. `backup` and `restore` run headlessly, continue
+after per-repository failures, and exit non-zero if any repository failed.
 
 
 ## Building

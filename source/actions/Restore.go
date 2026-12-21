@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -47,7 +48,87 @@ func validateTarMembers(combined string, repo_name string) error {
 
 }
 
-func Restore(profile *structs.Profile, owner_name string, repo_name string) ([]types.Warning, error) {
+type backupCandidate struct {
+	Path     string
+	Name     string
+	Hostname string
+	ModTime  time.Time
+}
+
+func backupPathMissingError(owner_name string, repo_name string) error {
+	return errors.New(fmt.Sprintf("Repository Backup \"%s/%s.tar.gz\" does not exist", owner_name, repo_name))
+}
+
+// ResolveBackupPath returns the canonical <repo>.tar.gz backup when present.
+// Otherwise it resolves the newest <repo>@<hostname>.tar.gz backup.
+func ResolveBackupPath(profile *structs.Profile, owner_name string, repo_name string) (string, error) {
+
+	if !utils_strings.IsName(owner_name) || !utils_strings.IsName(repo_name) {
+		return "", errors.New("Invalid owner or repository name")
+	}
+
+	backup_folder := filepath.Join(profile.Settings.GetBackup(), owner_name)
+	primary_path := filepath.Join(backup_folder, repo_name+backupSuffix)
+
+	if stat, err := os.Stat(primary_path); err == nil && !stat.IsDir() && stat.Mode().IsRegular() {
+		return primary_path, nil
+	}
+
+	entries, err := os.ReadDir(backup_folder)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", backupPathMissingError(owner_name, repo_name)
+		}
+		return "", err
+	}
+
+	candidates := make([]backupCandidate, 0)
+
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		repo, hostname, ok := parseBackupFileName(entry.Name())
+		if !ok || repo != repo_name {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		candidates = append(candidates, backupCandidate{
+			Path:     filepath.Join(backup_folder, entry.Name()),
+			Name:     entry.Name(),
+			Hostname: hostname,
+			ModTime:  info.ModTime(),
+		})
+	}
+
+	if len(candidates) == 0 {
+		return "", backupPathMissingError(owner_name, repo_name)
+	}
+
+	sort.Slice(candidates, func(i int, j int) bool {
+		if !candidates[i].ModTime.Equal(candidates[j].ModTime) {
+			return candidates[i].ModTime.After(candidates[j].ModTime)
+		}
+		left_canonical := candidates[i].Hostname == ""
+		right_canonical := candidates[j].Hostname == ""
+		if left_canonical != right_canonical {
+			return left_canonical
+		}
+		return candidates[i].Name < candidates[j].Name
+	})
+
+	return candidates[0].Path, nil
+
+}
+
+// RestoreArchive restores a repository from an explicit backup archive path.
+func RestoreArchive(profile *structs.Profile, owner_name string, repo_name string, backup_path string) ([]types.Warning, error) {
 
 	warnings := make([]types.Warning, 0)
 
@@ -55,12 +136,9 @@ func Restore(profile *structs.Profile, owner_name string, repo_name string) ([]t
 		return warnings, errors.New("Invalid owner or repository name")
 	}
 
-	backup_path := filepath.Join(profile.Settings.GetBackup(), owner_name, repo_name+".tar.gz")
-
 	stat0, err0 := os.Stat(backup_path)
-
 	if err0 != nil || stat0.IsDir() || !stat0.Mode().IsRegular() {
-		return warnings, errors.New(fmt.Sprintf("Repository Backup \"%s/%s.tar.gz\" does not exist", owner_name, repo_name))
+		return warnings, errors.New(fmt.Sprintf("Backup archive \"%s\" does not exist", backup_path))
 	}
 
 	// Validate archive contents before touching the live repository.
@@ -151,5 +229,49 @@ func Restore(profile *structs.Profile, owner_name string, repo_name string) ([]t
 	}
 
 	return warnings, nil
+
+}
+
+// RestoreArchiveFile restores a backup archive located directly inside an
+// owner folder below the configured backup root.
+func RestoreArchiveFile(profile *structs.Profile, archive_path string) ([]types.Warning, error) {
+
+	warnings := make([]types.Warning, 0)
+	backup_root := filepath.Clean(profile.Settings.GetBackup())
+	archive := filepath.Clean(archive_path)
+	owner_folder := filepath.Dir(archive)
+
+	if filepath.Dir(owner_folder) != backup_root {
+		return warnings, errors.New("Backup archive must be inside an owner folder below the configured backup folder")
+	}
+
+	owner_name := filepath.Base(owner_folder)
+	if !utils_strings.IsName(owner_name) {
+		return warnings, errors.New("Invalid owner name in backup archive path")
+	}
+
+	repo_name, _, ok := parseBackupFileName(filepath.Base(archive))
+	if !ok {
+		return warnings, errors.New("Invalid backup archive filename \"" + filepath.Base(archive) + "\"")
+	}
+
+	return RestoreArchive(profile, owner_name, repo_name, archive)
+
+}
+
+func Restore(profile *structs.Profile, owner_name string, repo_name string) ([]types.Warning, error) {
+
+	warnings := make([]types.Warning, 0)
+
+	if !utils_strings.IsName(owner_name) || !utils_strings.IsName(repo_name) {
+		return warnings, errors.New("Invalid owner or repository name")
+	}
+
+	backup_path, err := ResolveBackupPath(profile, owner_name, repo_name)
+	if err != nil {
+		return warnings, err
+	}
+
+	return RestoreArchive(profile, owner_name, repo_name, backup_path)
 
 }

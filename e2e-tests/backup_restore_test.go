@@ -241,3 +241,114 @@ func fileHash(t *testing.T, path string) string {
 	}
 	return string(data)
 }
+
+func TestBackupHostnameNamingForLocalChangesAndFixStates(t *testing.T) {
+
+	sandbox := harness.NewSandbox(t)
+	settings := sandbox.NewSettings()
+	owner := sandbox.AddOwner(settings, "cookiengineer")
+	sandbox.AddIdentity(t, owner)
+	profile := sandbox.NewProfile(t, settings)
+
+	clean_dir := sandbox.SeedLocalRepo(t, profile, "cookiengineer", "clean")
+	dirty_dir := sandbox.SeedLocalRepo(t, profile, "cookiengineer", "dirty")
+	detached_dir := sandbox.SeedLocalRepo(t, profile, "cookiengineer", "detached")
+
+	if err := os.WriteFile(filepath.Join(dirty_dir, "local.txt"), []byte("changed"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	sandbox.RunGit(t, clean_dir, "status")
+	sandbox.RunGit(t, detached_dir, "checkout", "--detach", "HEAD")
+
+	dirty_name, err := actions.BackupFileName("dirty", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detached_name, err := actions.BackupFileName("detached", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := actions.Backup(profile, "cookiengineer", "clean"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := actions.Backup(profile, "cookiengineer", "dirty"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := actions.Backup(profile, "cookiengineer", "detached"); err != nil {
+		t.Fatal(err)
+	}
+
+	clean_archive := filepath.Join(sandbox.Backup, "cookiengineer", "clean.tar.gz")
+	dirty_archive := filepath.Join(sandbox.Backup, "cookiengineer", dirty_name)
+	detached_archive := filepath.Join(sandbox.Backup, "cookiengineer", detached_name)
+
+	for _, path := range []string{clean_archive, dirty_archive, detached_archive} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("expected backup archive %s: %v", path, err)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(sandbox.Backup, "cookiengineer", "dirty.tar.gz"),
+		filepath.Join(sandbox.Backup, "cookiengineer", "detached.tar.gz"),
+	} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("did not expect canonical archive %s", path)
+		}
+	}
+
+	// Dirty archives rotate independently of clean archives.
+	first_hash := fileHash(t, dirty_archive)
+	if err := os.WriteFile(filepath.Join(dirty_dir, "local.txt"), []byte("changed-again"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := actions.Backup(profile, "cookiengineer", "dirty"); err != nil {
+		t.Fatal(err)
+	}
+	if fileHash(t, dirty_archive+".bak") != first_hash {
+		t.Fatal("expected dirty archive rotation into .bak")
+	}
+	if fileHash(t, dirty_archive) == first_hash {
+		t.Fatal("expected new dirty archive contents")
+	}
+	if _, err := os.Stat(clean_archive + ".bak"); !os.IsNotExist(err) {
+		t.Fatal("dirty backup rotation must not affect the clean archive")
+	}
+
+}
+
+func TestRestoreHostnameBackup(t *testing.T) {
+
+	sandbox := harness.NewSandbox(t)
+	settings := sandbox.NewSettings()
+	owner := sandbox.AddOwner(settings, "cookiengineer")
+	sandbox.AddIdentity(t, owner)
+	profile := sandbox.NewProfile(t, settings)
+
+	repo_dir := sandbox.SeedLocalRepo(t, profile, "cookiengineer", "project")
+	if err := os.WriteFile(filepath.Join(repo_dir, "local.txt"), []byte("dirty-state"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := actions.Backup(profile, "cookiengineer", "project"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(sandbox.Backup, "cookiengineer", "project.tar.gz")); !os.IsNotExist(err) {
+		t.Fatal("dirty repository should only have a hostname backup")
+	}
+
+	if err := os.RemoveAll(repo_dir); err != nil {
+		t.Fatal(err)
+	}
+
+	fresh_profile := sandbox.NewProfile(t, settings)
+	if _, err := actions.Restore(fresh_profile, "cookiengineer", "project"); err != nil {
+		t.Fatalf("restore from hostname backup failed: %v", err)
+	}
+
+	restored, err := os.ReadFile(filepath.Join(sandbox.Software, "cookiengineer", "project", "local.txt"))
+	if err != nil || string(restored) != "dirty-state" {
+		t.Fatalf("restored local change invalid: %q err=%v", string(restored), err)
+	}
+
+}
